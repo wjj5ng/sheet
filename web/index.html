@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>악보</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js" defer></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div class="app" id="app">
+    <!-- 곡 목록 -->
+    <aside class="sidebar">
+      <header class="sidebar-head">
+        <h1>악보</h1>
+        <div class="search">
+          <input id="q" type="search" placeholder="제목 · 장 번호 · 초성(ㅅㅅㅇㄱ)" autocomplete="off" />
+          <kbd>/</kbd>
+        </div>
+        <nav class="tabs" id="tabs" role="tablist">
+          <button data-cat="all" class="on">전체 <span></span></button>
+          <button data-cat="hymn">찬송가 <span></span></button>
+          <button data-cat="ccm">CCM <span></span></button>
+        </nav>
+      </header>
+      <ul class="list" id="list"></ul>
+    </aside>
+
+    <!-- 악보 보기 -->
+    <main class="viewer">
+      <header class="toolbar" id="toolbar" hidden>
+        <button class="icon back" id="back" title="목록">‹</button>
+        <div class="song-head">
+          <div class="song-title" id="songTitle"></div>
+          <div class="song-sub" id="songSub"></div>
+        </div>
+
+        <div class="controls">
+          <div class="group">
+            <span class="label">조</span>
+            <button class="icon" id="down" title="반음 내리기 (←)">♭</button>
+            <div class="keys" id="keys"></div>
+            <button class="icon" id="up" title="반음 올리기 (→)">♯</button>
+          </div>
+          <div class="group">
+            <span class="label">음역</span>
+            <div class="seg" id="dir">
+              <button data-dir="-1">낮게</button>
+              <button data-dir="1">높게</button>
+            </div>
+            <span class="shift" id="shiftInfo"></span>
+            <button class="link" id="reset">원래 조</button>
+          </div>
+          <div class="group">
+            <button class="icon" id="zoomOut" title="축소">−</button>
+            <button class="icon" id="zoomIn" title="확대">+</button>
+          </div>
+          <div class="group">
+            <button class="primary" id="dlPdf">PDF</button>
+            <button class="primary ghost" id="dlPng">PNG</button>
+          </div>
+        </div>
+      </header>
+
+      <section class="pages" id="pages">
+        <div class="empty" id="empty">왼쪽 목록에서 곡을 선택하세요.</div>
+      </section>
+      <div class="busy" id="busy" hidden><div class="spinner"></div><span id="busyText">불러오는 중…</span></div>
+    </main>
+  </div>
+</body>
+</html>

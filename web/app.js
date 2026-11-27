@@ -1,0 +1,447 @@
+import createVerovioModule from "https://cdn.jsdelivr.net/npm/verovio@6.4.1/dist/verovio-module.mjs";
+import { VerovioToolkit } from "https://cdn.jsdelivr.net/npm/verovio@6.4.1/dist/verovio.mjs";
+
+/* ───────── 음악 계산 ───────── */
+// 표시용 / Verovio transpose 용 키 이름 (pitch class 0=C)
+const KEY_LABEL = ["C", "D♭", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
+const KEY_VRV = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+const FIFTHS_LABEL = { "-7": "C♭", "-6": "G♭", "-5": "D♭", "-4": "A♭", "-3": "E♭", "-2": "B♭", "-1": "F",
+  0: "C", 1: "G", 2: "D", 3: "A", 4: "E", 5: "B", 6: "F♯", 7: "C♯" };
+const pcOf = (fifths) => (((fifths * 7) % 12) + 12) % 12;
+const mod12 = (n) => ((n % 12) + 12) % 12;
+// 단조 곡은 조표가 같은 나란한조 이름으로 표시 (Verovio에는 장조 이름으로 넘김)
+const MINOR_LABEL = ["Am", "B♭m", "Bm", "Cm", "C♯m", "Dm", "D♯m", "Em", "Fm", "F♯m", "Gm", "G♯m"];
+const MINOR_FIFTHS_LABEL = { "-7": "A♭m", "-6": "E♭m", "-5": "B♭m", "-4": "Fm", "-3": "Cm", "-2": "Gm", "-1": "Dm",
+  0: "Am", 1: "Em", 2: "Bm", 3: "F♯m", 4: "C♯m", 5: "G♯m", 6: "D♯m", 7: "A♯m" };
+/** pc = 조표 기준 장조 으뜸음 */
+const labelOf = (song, pc) => (song.minor ? MINOR_LABEL : KEY_LABEL)[pc];
+const origLabel = (song) => (song.minor ? MINOR_FIFTHS_LABEL : FIFTHS_LABEL)[song.fifths];
+const keyName = (song, shift = 0) => (shift === 0 ? origLabel(song) : labelOf(song, mod12(pcOf(song.fifths) + shift)));
+
+/** shift(반음, -11..11) → Verovio transpose 옵션. "+G" = 위쪽 G, "-G" = 아래쪽 G */
+function transposeOpt(song, shift) {
+  if (shift === 0) return "";
+  return (shift > 0 ? "+" : "-") + KEY_VRV[mod12(pcOf(song.fifths) + shift)];
+}
+
+/* ───────── 초성 검색 ───────── */
+const CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+const choseong = (s) => [...s].map((c) => {
+  const code = c.charCodeAt(0) - 0xac00;
+  return code >= 0 && code < 11172 ? CHO[Math.floor(code / 588)] : c;
+}).join("");
+const norm = (s) => (s || "").normalize("NFC").toLowerCase().replace(/\s+/g, "");
+const isChoQuery = (q) => /^[ㄱ-ㅎ]+$/.test(q);
+
+/* ───────── 상태 ───────── */
+const $ = (id) => document.getElementById(id);
+const state = { songs: [], cat: "all", q: "", current: null, shift: 0, zoom: 1, cursor: -1, renderId: 0 };
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 환경 무시 */ } },
+};
+const savedShift = (id) => store.get("shift:" + id, 0);
+
+let tkPromise = null;
+function toolkit() {
+  tkPromise ??= createVerovioModule().then((m) => new VerovioToolkit(m));
+  return tkPromise;
+}
+const xmlCache = new Map();
+async function loadXml(song) {
+  if (!xmlCache.has(song.xml)) {
+    xmlCache.set(song.xml, fetch(song.xml).then((r) => { if (!r.ok) throw new Error(r.statusText); return r.text(); }));
+  }
+  return xmlCache.get(song.xml);
+}
+
+/* ───────── 목록 ───────── */
+function matches(song, q) {
+  if (!q) return true;
+  const hay = norm(`${song.title} ${song.subtitle} ${song.composer}`);
+  if (/^\d+$/.test(q)) return String(song.number ?? "") === q || String(song.number ?? "").startsWith(q) || hay.includes(q);
+  if (isChoQuery(q)) return choseong(norm(song.title)).includes(q) || choseong(hay).includes(q);
+  return hay.includes(q);
+}
+const sorters = {
+  hymn: (a, b) => (a.number ?? 1e9) - (b.number ?? 1e9) || a.title.localeCompare(b.title, "ko"),
+  ccm: (a, b) => a.title.localeCompare(b.title, "ko"),
+};
+
+function visibleSongs() {
+  const q = norm(state.q);
+  return ["hymn", "ccm"]
+    .filter((c) => state.cat === "all" || state.cat === c)
+    .flatMap((c) => state.songs.filter((s) => s.category === c && matches(s, q)).sort(sorters[c]));
+}
+
+function esc(s) { return (s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function highlight(text, q) {
+  if (!q || isChoQuery(q) || /^\d+$/.test(q)) return esc(text);
+  const i = norm(text).indexOf(q);
+  if (i < 0) return esc(text);
+  // 공백 제거 기준 인덱스를 원문 인덱스로 변환
+  const map = []; [...text.normalize("NFC")].forEach((c, k) => { if (!/\s/.test(c)) map.push(k); });
+  const chars = [...text.normalize("NFC")];
+  const a = map[i], b = map[i + q.length - 1] + 1;
+  return esc(chars.slice(0, a).join("")) + "<mark>" + esc(chars.slice(a, b).join("")) + "</mark>" + esc(chars.slice(b).join(""));
+}
+
+function renderList() {
+  const q = norm(state.q);
+  for (const b of $("tabs").children) {
+    const c = b.dataset.cat;
+    b.classList.toggle("on", c === state.cat);
+    b.querySelector("span").textContent = state.songs.filter((s) => (c === "all" || s.category === c) && matches(s, q)).length;
+  }
+  const songs = visibleSongs();
+  const ul = $("list");
+  if (!songs.length) {
+    const emptyCat = state.cat !== "all" && !state.songs.some((s) => s.category === state.cat);
+    ul.innerHTML = `<li class="none">${emptyCat
+      ? `아직 악보가 없습니다.<br><code>${state.cat}/</code> 폴더에 MusicXML을 넣어 주세요.`
+      : "검색 결과가 없습니다."}</li>`;
+    return;
+  }
+  let html = "", lastCat = null;
+  songs.forEach((s, i) => {
+    if (state.cat === "all" && s.category !== lastCat) {
+      html += `<li class="group-title">${s.categoryLabel}</li>`;
+      lastCat = s.category;
+    }
+    const shift = savedShift(s.id);
+    const key = shift ? `${keyName(s)} → ${keyName(s, shift)}` : keyName(s);
+    const sub = [s.subtitle, s.composer].filter(Boolean).join(" · ");
+    html += `<li class="song${state.current?.id === s.id ? " active" : ""}${i === state.cursor ? " cursor" : ""}" data-id="${esc(s.id)}">
+      ${s.category === "hymn" ? `<span class="num">${s.number ?? ""}</span>` : ""}
+      <div class="body"><div class="t">${highlight(s.title, q)}</div>${sub ? `<div class="s">${highlight(sub, q)}</div>` : ""}</div>
+      <span class="key${shift ? " changed" : ""}" title="${shift ? "마지막으로 본 조" : "원조"}">${key}</span>
+    </li>`;
+  });
+  ul.innerHTML = html;
+  ul.querySelector(".cursor")?.scrollIntoView({ block: "nearest" });
+}
+
+/* ───────── 악보 ───────── */
+function renderKeys() {
+  const song = state.current;
+  const origPc = pcOf(song.fifths);
+  const curPc = mod12(origPc + state.shift);
+  $("keys").innerHTML = KEY_LABEL.map((_, pc) => {
+    const label = pc === origPc ? origLabel(song) : labelOf(song, pc);
+    return `<button data-pc="${pc}" class="${pc === curPc ? "on" : ""} ${pc === origPc ? "orig" : ""}" title="${pc === origPc ? "원조" : ""}">${label}</button>`;
+  }).join("");
+  const [lo, hi] = $("dir").children;
+  lo.disabled = hi.disabled = state.shift === 0;
+  lo.classList.toggle("on", state.shift < 0);
+  hi.classList.toggle("on", state.shift > 0);
+  $("shiftInfo").textContent = state.shift ? `${state.shift > 0 ? "+" : "−"}${Math.abs(state.shift)}반음` : "원조";
+  $("reset").disabled = state.shift === 0;
+}
+
+function setBusy(text) {
+  $("busy").hidden = !text;
+  if (text) $("busyText").textContent = text;
+}
+
+/** MusicXML <defaults>의 용지·여백·악보 크기를 Verovio 옵션(0.1mm 단위)으로. 없으면 A4 기본값 */
+function pageLayout(xml) {
+  const num = (tag) => { const m = xml.match(new RegExp(`<${tag}>\\s*([\\d.]+)\\s*<`)); return m ? parseFloat(m[1]) : null; };
+  const mm = num("millimeters") ?? 7, tenths = num("tenths") ?? 40;
+  const k = (mm / tenths) * 10; // tenths → 0.1mm
+  const v = (tag, d) => Math.round((num(tag) ?? d) * k);
+  const options = {
+    pageWidth: v("page-width", 1200), pageHeight: v("page-height", 1697),
+    pageMarginLeft: v("left-margin", 85.7), pageMarginRight: v("right-margin", 85.7),
+    pageMarginTop: v("top-margin", 85.7), pageMarginBottom: v("bottom-margin", 85.7),
+    // Verovio unit = 줄 간격의 절반(0.1mm). MusicXML 줄 간격 = 10 tenths
+    unit: Math.max(4.5, Math.min(12, (mm / tenths) * 10 * 10 / 2)),
+  };
+  // MuseScore 내보내기는 줄 나눔이 없으면 "전체가 한 줄"이라는 뜻이므로 그 경우에도 줄 나눔을 따른다
+  const museScore = /<software>\s*MuseScore/.test(xml);
+  return { options, hasSystemBreaks: museScore || /new-(system|page)="yes"/.test(xml) };
+}
+
+/** 첫 파트 기준, 파일에 적힌 줄 나눔대로라면 생기는 줄 수 (줄 나눔 정보가 없으면 0) */
+function systemCount(xml, page) {
+  const part = xml.split(/<part\s+id=/)[1];
+  if (!part || !page.hasSystemBreaks) return 0;
+  return (part.match(/<print[^>]*new-(system|page)="yes"/g)?.length ?? 0) + 1;
+}
+const countSystems = (svgs) => svgs.reduce((n, s) => n + (s.match(/class="system"/g)?.length ?? 0), 0);
+
+// 가사는 굵은 고딕. SVG 안에 넣어야 PDF/PNG로 내보낼 때도 적용된다
+const GOTHIC = `"Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Nanum Gothic", sans-serif`;
+const LYRIC_STYLE = `<style>.verse text, .verse tspan, .label text, .label tspan, .title-big { font-family: ${GOTHIC}; font-weight: 700; }</style>`;
+// 제목 = 머리글(pgHead)에서 가운데 정렬된 첫 글자. MuseScore 제목 크기(22pt ≈ 7.8mm, SVG 단위 0.01mm)로 키우고 굵게
+const TITLE_SIZE = 780;
+const styleSvg = (svg) => svg
+  .replace(/(<svg\b[^>]*>)/, `$1${LYRIC_STYLE}`)
+  .replace(/(class="pgHead[^"]*">[\s\S]*?text-anchor="middle"[\s\S]*?<tspan font-size=")\d+(px")/,
+    `$1${TITLE_SIZE}$2 class="title-big"`);
+
+/**
+ * 가사 앞의 절 번호("2.전")를 번호와 글자로 미리 나눠 둔다.
+ * Verovio가 절 번호를 떼어 낼 때 UTF-8 바이트 0xA0을 NBSP로 오인해 '전'(EC A0 84)·'신'(EC 8B A0) 같은 글자를 깨뜨리기 때문.
+ * <elision>으로 이으면 Verovio가 앞부분을 절 번호(label)로, 뒷부분을 가사로 그대로 받는다.
+ */
+const fixVerseLabels = (xml) =>
+  xml.replace(/<text>(\s*\d+\.)\s*([^<]+)<\/text>/g, "<text>$1</text><elision> </elision><text>$2</text>");
+
+let lastSvgs = [];
+let lastPage = { pageWidth: 2100, pageHeight: 2970 }; // 0.1mm
+async function renderScore() {
+  const song = state.current;
+  if (!song) return;
+  const id = ++state.renderId;
+  setBusy("악보 그리는 중…");
+  try {
+    const [tk, xml] = await Promise.all([toolkit(), loadXml(song)]);
+    if (id !== state.renderId) return;
+    const page = pageLayout(xml);
+    const wantSystems = systemCount(xml, page);
+    const render = ({ breaks, adjustPageHeight = false, spacingLinear = 0.25, spacingStaff = 6, spacingSystem = 8,
+      lyricSize = 5, lyricTopMinMargin = 3 }) => {
+      tk.setOptions({
+        ...page.options,
+        scale: 40, lyricSize, lyricTopMinMargin, spacingLinear, spacingStaff, spacingSystem,
+        minLastJustification: 0.3, // MuseScore 기본값: 마지막 줄이 30% 이상 차면 끝까지 늘림
+        // 줄(시스템) 사이는 일정한 간격으로 두고, 페이지 아래를 채우려고 벌리지 않는다 (벌리면 줄 사이가 너무 멀어 보임)
+        justifyVertically: false,
+        font: "Leland", // MuseScore 4 기본 악보 글꼴
+        breaks, adjustPageHeight,
+        header: "auto", footer: "none",
+        transpose: transposeOpt(song, state.shift),
+        svgViewBox: true,
+      });
+      tk.loadData(fixVerseLabels(xml));
+      const svgs = [];
+      for (let p = 1, n = tk.getPageCount(); p <= n; p++) svgs.push(styleSvg(tk.renderToSVG(p)));
+      return svgs;
+    };
+    // adjustPageHeight로 그린 페이지가 원래 용지 높이 안에 들어가는지 (viewBox = 0.1mm × scale 40%)
+    const fits = (svgs) => svgs.every((s) => {
+      const m = s.match(/viewBox="0 0 [\d.]+ ([\d.]+)"/);
+      return !m || +m[1] <= page.options.pageHeight * 0.4 + 1;
+    });
+    let svgs;
+    if (!wantSystems) {
+      svgs = render({ breaks: "auto" }); // 줄 나눔 정보 없는 파일: 전부 자동 배치
+    } else {
+      // MuseScore가 정한 줄·페이지 나눔을 그대로 사용(encoded) → 한 줄 마디 수·페이지 수가 MuseScore와 같다.
+      // Verovio 간격이 MuseScore보다 조금 넓어 한 줄에 안 들어가거나(줄이 더 나뉨) 페이지 아래로 넘치면 간격을 좁혀 다시 배치
+      // 가로(음표 간격) → 세로(줄 사이·오선 사이·가사 위 여백) → 마지막으로 가사 크기 순으로 조금씩 좁힌다
+      const tight = { spacingSystem: 4, spacingStaff: 4, lyricTopMinMargin: 2 };
+      const tighter = { spacingSystem: 2, spacingStaff: 2, lyricTopMinMargin: 1.5 };
+      const tries = [{}, { spacingLinear: 0.2 }, { spacingSystem: 5 }, tight, { ...tight, spacingLinear: 0.2 },
+        { ...tighter, spacingLinear: 0.2 }, { ...tighter, spacingLinear: 0.15 }, { ...tighter, spacingLinear: 0.15, lyricSize: 4.5 }];
+      const ok = tries.find((t) => {
+        const s = render({ ...t, breaks: "encoded", adjustPageHeight: true });
+        return countSystems(s) === wantSystems && fits(s);
+      });
+      // 끝내 안 맞으면 줄 나눔만 지키고 페이지는 자동으로 나눈다
+      svgs = ok ? render({ ...ok, breaks: "encoded" }) : render({ ...tries.at(-1), breaks: "line" });
+    }
+    if (id !== state.renderId) return;
+    lastSvgs = svgs;
+    lastPage = page.options;
+    $("pages").innerHTML = lastSvgs.map((svg) => `<div class="page">${svg}</div>`).join("");
+  } catch (e) {
+    console.error(e);
+    $("pages").innerHTML = `<div class="error">악보를 불러오지 못했습니다.\n${esc(String(e.message || e))}</div>`;
+    lastSvgs = [];
+  } finally {
+    if (id === state.renderId) setBusy("");
+  }
+}
+
+function setShift(shift, { render = true } = {}) {
+  state.shift = Math.max(-11, Math.min(11, shift));
+  store.set("shift:" + state.current.id, state.shift);
+  renderKeys();
+  writeHash();
+  renderList();
+  if (render) renderScore();
+}
+
+function openSong(song, shift) {
+  state.current = song;
+  state.shift = Math.max(-11, Math.min(11, shift ?? savedShift(song.id)));
+  store.set("shift:" + song.id, state.shift);
+  $("toolbar").hidden = false;
+  $("songTitle").textContent = (song.number ? `${song.number}장 ` : "") + song.title;
+  $("songSub").textContent = [song.categoryLabel, song.subtitle, song.composer].filter(Boolean).join(" · ");
+  $("app").classList.add("viewing");
+  document.title = `${song.title} — 악보`;
+  renderKeys();
+  writeHash();
+  renderList();
+  $("pages").scrollTop = 0;
+  renderScore();
+}
+
+/* ───────── 내보내기 ───────── */
+// 300dpi 픽셀 크기 (용지 크기는 악보 파일 기준, 0.1mm → inch)
+const pxSize = () => ({ w: Math.round((lastPage.pageWidth / 254) * 300), h: Math.round((lastPage.pageHeight / 254) * 300) });
+
+function svgToCanvas(svg) {
+  const { w: DPI_W, h: DPI_H } = pxSize();
+  return new Promise((resolve, reject) => {
+    // 고해상도로 래스터화되도록 크기를 명시
+    const sized = svg.replace(/<svg([^>]*?)\swidth="[^"]*"/, "<svg$1").replace(/<svg([^>]*?)\sheight="[^"]*"/, "<svg$1")
+      .replace("<svg", `<svg width="${DPI_W}" height="${DPI_H}"`);
+    const url = URL.createObjectURL(new Blob([sized], { type: "image/svg+xml;charset=utf-8" }));
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = DPI_W; c.height = DPI_H;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("이미지 변환 실패")); };
+    img.src = url;
+  });
+}
+
+function fileBase() {
+  const s = state.current;
+  return `${s.number ? s.number + "_" : ""}${s.title}_${keyName(s, state.shift).replace("♯", "#").replace("♭", "b")}`.replace(/[\\/:*?"<>|]/g, "");
+}
+
+function download(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function exportAs(kind) {
+  if (!lastSvgs.length) return;
+  const btns = [$("dlPdf"), $("dlPng")];
+  btns.forEach((b) => (b.disabled = true));
+  setBusy(`${kind.toUpperCase()} 만드는 중…`);
+  try {
+    const canvases = [];
+    for (const svg of lastSvgs) canvases.push(await svgToCanvas(svg));
+    if (kind === "pdf") {
+      const { jsPDF } = window.jspdf;
+      const pw = lastPage.pageWidth / 10, ph = lastPage.pageHeight / 10; // mm
+      const pdf = new jsPDF({ unit: "mm", format: [pw, ph], orientation: pw > ph ? "landscape" : "portrait" });
+      canvases.forEach((c, i) => {
+        if (i) pdf.addPage([pw, ph], pw > ph ? "landscape" : "portrait");
+        pdf.addImage(c, "PNG", 0, 0, pw, ph, undefined, "FAST");
+      });
+      pdf.setProperties({ title: `${state.current.title} (${keyName(state.current, state.shift)})` });
+      download(pdf.output("blob"), fileBase() + ".pdf");
+    } else {
+      // 여러 페이지는 세로로 이어 붙인 한 장의 PNG
+      // 브라우저 캔버스 크기 제한(iOS 약 16M 픽셀) 안에 들도록 여러 장이면 줄여서 붙인다
+      const n = canvases.length;
+      const { w: DPI_W, h: DPI_H } = pxSize();
+      const s = Math.min(1, Math.sqrt(16e6 / (DPI_W * DPI_H * n)), 32000 / (DPI_H * n));
+      const w = Math.floor(DPI_W * s), h = Math.floor(DPI_H * s);
+      const out = document.createElement("canvas");
+      out.width = w; out.height = h * n;
+      const ctx = out.getContext("2d");
+      canvases.forEach((c, i) => ctx.drawImage(c, 0, i * h, w, h));
+      const blob = await new Promise((r) => out.toBlob(r, "image/png"));
+      download(blob, fileBase() + ".png");
+    }
+  } catch (e) {
+    console.error(e);
+    alert("다운로드 파일을 만들지 못했습니다: " + (e.message || e));
+  } finally {
+    btns.forEach((b) => (b.disabled = false));
+    setBusy("");
+  }
+}
+
+/* ───────── URL (#song=ccm/생수의강&shift=-2) ───────── */
+function writeHash() {
+  const p = new URLSearchParams();
+  if (state.current) p.set("song", state.current.id);
+  if (state.current && state.shift) p.set("shift", state.shift);
+  history.replaceState(null, "", "#" + p.toString());
+}
+function readHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  const song = state.songs.find((s) => s.id === p.get("song")?.normalize("NFC"));
+  const shift = p.has("shift") ? parseInt(p.get("shift"), 10) || 0 : undefined;
+  if (song && (song !== state.current || (shift ?? state.shift) !== state.shift)) openSong(song, shift);
+}
+// 공유받은 링크를 붙여넣거나 뒤로가기 등으로 주소가 바뀐 경우
+window.addEventListener("hashchange", readHash);
+
+/* ───────── 이벤트 ───────── */
+$("q").addEventListener("input", (e) => { state.q = e.target.value; state.cursor = -1; renderList(); });
+$("q").addEventListener("keydown", (e) => {
+  const songs = visibleSongs();
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    state.cursor = Math.max(0, Math.min(songs.length - 1, state.cursor + (e.key === "ArrowDown" ? 1 : -1)));
+    renderList();
+  } else if (e.key === "Enter" && songs.length) {
+    openSong(songs[Math.max(0, state.cursor)]);
+    e.target.blur();
+  } else if (e.key === "Escape") {
+    e.target.value = state.q = ""; state.cursor = -1; renderList();
+  }
+});
+$("tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.cat = b.dataset.cat; state.cursor = -1; store.set("cat", state.cat); renderList();
+});
+$("list").addEventListener("click", (e) => {
+  const li = e.target.closest(".song"); if (!li) return;
+  openSong(state.songs.find((s) => s.id === li.dataset.id));
+});
+$("keys").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  const delta = mod12(+b.dataset.pc - pcOf(state.current.fifths));
+  // 같은 방향 선택을 유지: 현재 낮게 보고 있으면 아래쪽, 아니면 가까운 쪽
+  let shift = delta > 6 ? delta - 12 : delta;
+  if (state.shift < 0 && shift > 0) shift -= 12;
+  else if (state.shift > 0 && shift < 0) shift += 12;
+  setShift(shift);
+});
+$("dir").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b || b.disabled) return;
+  const want = +b.dataset.dir;
+  if (Math.sign(state.shift) !== want) setShift(state.shift - Math.sign(state.shift) * 12);
+});
+$("up").onclick = () => setShift(state.shift + 1);
+$("down").onclick = () => setShift(state.shift - 1);
+$("reset").onclick = () => setShift(0);
+const setZoom = (z) => { state.zoom = Math.max(0.5, Math.min(2, z)); document.documentElement.style.setProperty("--zoom", state.zoom); store.set("zoom", state.zoom); };
+$("zoomIn").onclick = () => setZoom(state.zoom + 0.1);
+$("zoomOut").onclick = () => setZoom(state.zoom - 0.1);
+$("dlPdf").onclick = () => exportAs("pdf");
+$("dlPng").onclick = () => exportAs("png");
+$("back").onclick = () => { $("app").classList.remove("viewing"); };
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.matches("input")) return;
+  if (e.key === "/") { e.preventDefault(); $("q").focus(); $("q").select(); }
+  if (!state.current) return;
+  if (e.key === "ArrowRight") setShift(state.shift + 1);
+  if (e.key === "ArrowLeft") setShift(state.shift - 1);
+});
+
+/* ───────── 시작 ───────── */
+(async function init() {
+  state.cat = store.get("cat", "all");
+  setZoom(store.get("zoom", 1));
+  toolkit(); // 미리 로드
+  try {
+    state.songs = await (await fetch("/api/songs")).json();
+  } catch {
+    $("list").innerHTML = `<li class="none">곡 목록을 불러오지 못했습니다. 서버(uv run server.py)가 켜져 있는지 확인하세요.</li>`;
+    return;
+  }
+  renderList();
+  readHash();
+})();
