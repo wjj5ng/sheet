@@ -35,7 +35,8 @@ const isChoQuery = (q) => /^[ㄱ-ㅎ]+$/.test(q);
 
 /* ───────── 상태 ───────── */
 const $ = (id) => document.getElementById(id);
-const state = { songs: [], cat: "all", q: "", current: null, shift: 0, zoom: 1, cursor: -1, renderId: 0 };
+// view: "score" = MuseScore와 같은 줄·페이지 구성, "large" = 다시 배치해 음표·글자를 크게
+const state = { songs: [], cat: "all", q: "", current: null, shift: 0, zoom: 1, cursor: -1, renderId: 0, view: "score" };
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 환경 무시 */ } },
@@ -175,10 +176,10 @@ const GOTHIC = `"Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Nanum G
 const LYRIC_STYLE = `<style>.verse text, .verse tspan, .label text, .label tspan, .title-big { font-family: ${GOTHIC}; font-weight: 700; }</style>`;
 // 제목 = 머리글(pgHead)에서 가운데 정렬된 첫 글자. MuseScore 제목 크기(22pt ≈ 7.8mm, SVG 단위 0.01mm)로 키우고 굵게
 const TITLE_SIZE = 780;
-const styleSvg = (svg) => svg
+const styleSvg = (svg, titleSize = TITLE_SIZE) => svg
   .replace(/(<svg\b[^>]*>)/, `$1${LYRIC_STYLE}`)
   .replace(/(class="pgHead[^"]*">[\s\S]*?text-anchor="middle"[\s\S]*?<tspan font-size=")\d+(px")/,
-    `$1${TITLE_SIZE}$2 class="title-big"`);
+    `$1${Math.round(titleSize)}$2 class="title-big"`);
 
 /**
  * 가사 앞의 절 번호("2.전")를 번호와 글자로 미리 나눠 둔다.
@@ -187,6 +188,41 @@ const styleSvg = (svg) => svg
  */
 const fixVerseLabels = (xml) =>
   xml.replace(/<text>(\s*\d+\.)\s*([^<]+)<\/text>/g, "<text>$1</text><elision> </elision><text>$2</text>");
+
+// 데스크톱에서 A4 한 장이 보이는 폭(.page 최대 폭, style.css와 같게)
+const DESKTOP_PAGE_PX = 820;
+/** 지금 화면에서 악보 한 장이 차지하는 폭(px) */
+const viewWidth = () => {
+  const el = $("pages");
+  const pad = parseFloat(getComputedStyle(el).paddingLeft) * 2 || 0;
+  return Math.max(200, Math.min(DESKTOP_PAGE_PX, el.clientWidth - pad));
+};
+
+/** 실제 글꼴로 화면 밖에 그려서, 같은 줄에서 옆 가사와 겹치거나 붙은 가사 글자 수를 센다 */
+function lyricOverlaps(svgs, width) {
+  const box = document.createElement("div");
+  box.style.cssText = `position:absolute;left:-10000px;top:0;width:${width}px;visibility:hidden`;
+  box.innerHTML = svgs.map((s) => `<div class="page">${s}</div>`).join("");
+  document.body.appendChild(box);
+  let n = 0;
+  for (const svg of box.querySelectorAll(".page > svg")) {
+    const rows = new Map();
+    for (const t of svg.querySelectorAll(".syl text")) {
+      const b = t.getBoundingClientRect();
+      if (!b.width) continue;
+      const k = Math.round(b.y);
+      if (!rows.has(k)) rows.set(k, []);
+      rows.get(k).push(b);
+    }
+    for (const r of rows.values()) {
+      r.sort((a, b) => a.x - b.x);
+      // 붙어 있어도 읽기 어려우므로 글자 높이의 15%만큼은 떨어져 있어야 통과
+      for (let i = 1; i < r.length; i++) if (r[i].x < r[i - 1].right + r[i].height * 0.15) n++;
+    }
+  }
+  box.remove();
+  return n;
+}
 
 let lastSvgs = [];
 let lastPage = { pageWidth: 2100, pageHeight: 2970 }; // 0.1mm
@@ -200,11 +236,11 @@ async function renderScore() {
     if (id !== state.renderId) return;
     const page = pageLayout(xml);
     const wantSystems = systemCount(xml, page);
-    const render = ({ breaks, adjustPageHeight = false, spacingLinear = 0.25, spacingStaff = 6, spacingSystem = 8,
-      lyricSize = 5, lyricTopMinMargin = 3 }) => {
+    const render = ({ breaks, adjustPageHeight = false, spacingLinear = 0.25, spacingNonLinear = 0.6, spacingStaff = 6,
+      spacingSystem = 8, lyricSize = 5, lyricTopMinMargin = 3, layout = page.options }) => {
       tk.setOptions({
-        ...page.options,
-        scale: 40, lyricSize, lyricTopMinMargin, spacingLinear, spacingStaff, spacingSystem,
+        ...layout,
+        scale: 40, lyricSize, lyricTopMinMargin, spacingLinear, spacingNonLinear, spacingStaff, spacingSystem,
         minLastJustification: 0.3, // MuseScore 기본값: 마지막 줄이 30% 이상 차면 끝까지 늘림
         // 줄(시스템) 사이는 일정한 간격으로 두고, 페이지 아래를 채우려고 벌리지 않는다 (벌리면 줄 사이가 너무 멀어 보임)
         justifyVertically: false,
@@ -216,7 +252,9 @@ async function renderScore() {
       });
       tk.loadData(fixVerseLabels(xml));
       const svgs = [];
-      for (let p = 1, n = tk.getPageCount(); p <= n; p++) svgs.push(styleSvg(tk.renderToSVG(p)));
+      // 페이지 폭이 좁으면 제목도 그만큼 작게 (작곡자 이름과 겹치지 않도록)
+      const titleSize = TITLE_SIZE * Math.min(1, layout.pageWidth / page.options.pageWidth);
+      for (let p = 1, n = tk.getPageCount(); p <= n; p++) svgs.push(styleSvg(tk.renderToSVG(p), titleSize));
       return svgs;
     };
     // adjustPageHeight로 그린 페이지가 원래 용지 높이 안에 들어가는지 (viewBox = 0.1mm × scale 40%)
@@ -224,8 +262,30 @@ async function renderScore() {
       const m = s.match(/viewBox="0 0 [\d.]+ ([\d.]+)"/);
       return !m || +m[1] <= page.options.pageHeight * 0.4 + 1;
     });
-    let svgs;
-    if (!wantSystems) {
+    let svgs, layoutUsed = page.options;
+    if (state.view === "large") {
+      // 크게 보기: 줄·페이지를 Verovio가 자동 배치하고 여백을 줄인다.
+      // 화면이 좁으면(휴대폰) 페이지 폭도 그만큼 좁혀서, 한 줄에 마디를 적게 넣고 음표·글자가 화면에서 크게 보이게 한다
+      const view = viewWidth();
+      // 휴대폰(폭 ~370px)에서 오선 한 칸이 5~6px 정도 되도록 A4 폭의 70%까지만 줄인다
+      const ratio = Math.max(0.7, Math.min(1, view / DESKTOP_PAGE_PX));
+      const pageWidth = Math.round(page.options.pageWidth * ratio);
+      const m = ratio < 0.8 ? 60 : 100; // 0.1mm
+      const at = (unit) => ({ ...page.options, unit, pageWidth,
+        pageHeight: Math.round(pageWidth * page.options.pageHeight / page.options.pageWidth),
+        pageMarginLeft: m, pageMarginRight: m, pageMarginTop: m, pageMarginBottom: m });
+      layoutUsed = at(11);
+      // Verovio는 한글 굵은 고딕의 폭을 실제보다 좁게 잡아 가사가 겹칠 수 있다.
+      // 음표 간격을 조금씩 넓혀 가며 그려 보고, 화면에서 실제로 가사가 겹치지 않는 가장 좁은 간격을 고른다
+      let best = null;
+      for (const spacingLinear of [0.3, 0.35, 0.4, 0.45, 0.5]) {
+        const s = render({ breaks: "auto", layout: at(11), spacingLinear });
+        const n = lyricOverlaps(s, view);
+        if (!best || n < best.n) best = { s, n };
+        if (n === 0) break;
+      }
+      svgs = best.s;
+    } else if (!wantSystems) {
       svgs = render({ breaks: "auto" }); // 줄 나눔 정보 없는 파일: 전부 자동 배치
     } else {
       // MuseScore가 정한 줄·페이지 나눔을 그대로 사용(encoded) → 한 줄 마디 수·페이지 수가 MuseScore와 같다.
@@ -244,7 +304,8 @@ async function renderScore() {
     }
     if (id !== state.renderId) return;
     lastSvgs = svgs;
-    lastPage = page.options;
+    lastPage = layoutUsed;
+    lastViewWidth = viewWidth();
     $("pages").innerHTML = lastSvgs.map((svg) => `<div class="page">${svg}</div>`).join("");
   } catch (e) {
     console.error(e);
@@ -253,6 +314,13 @@ async function renderScore() {
   } finally {
     if (id === state.renderId) setBusy("");
   }
+}
+
+function setView(view, { render = true } = {}) {
+  state.view = view === "large" ? "large" : "score";
+  store.set("view", state.view);
+  for (const b of $("view").children) b.classList.toggle("on", b.dataset.view === state.view);
+  if (render && state.current) renderScore();
 }
 
 function setShift(shift, { render = true } = {}) {
@@ -419,6 +487,19 @@ $("reset").onclick = () => setShift(0);
 const setZoom = (z) => { state.zoom = Math.max(0.5, Math.min(2, z)); document.documentElement.style.setProperty("--zoom", state.zoom); store.set("zoom", state.zoom); };
 $("zoomIn").onclick = () => setZoom(state.zoom + 0.1);
 $("zoomOut").onclick = () => setZoom(state.zoom - 0.1);
+$("view").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  setView(b.dataset.view);
+});
+// 크게 보기는 화면 폭에 맞춰 배치하므로, 폭이 크게 바뀌면(화면 회전 등) 다시 그린다
+let lastViewWidth = 0, resizeTimer = 0;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    const w = viewWidth();
+    if (state.view === "large" && state.current && Math.abs(w - lastViewWidth) > 40) renderScore();
+  }, 300);
+});
 $("dlPdf").onclick = () => exportAs("pdf");
 $("dlPng").onclick = () => exportAs("png");
 $("back").onclick = () => { $("app").classList.remove("viewing"); };
@@ -435,6 +516,7 @@ document.addEventListener("keydown", (e) => {
 (async function init() {
   state.cat = store.get("cat", "all");
   setZoom(store.get("zoom", 1));
+  setView(store.get("view", "score"), { render: false });
   toolkit(); // 미리 로드
   try {
     state.songs = await (await fetch("/api/songs")).json();
