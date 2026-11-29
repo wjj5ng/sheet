@@ -29,7 +29,9 @@ KINDS = {"": "major", "m": "minor", "m7": "minor-seventh", "7": "dominant",
          "maj7": "major-seventh", "6": "major-sixth", "m6": "minor-sixth",
          "sus4": "suspended-fourth", "dim": "diminished", "aug": "augmented", "9": "dominant-ninth",
          "m9": "minor-ninth", "maj9": "major-ninth"}
-TEXT_KINDS = {"add9": "other", "2": "other", "sus": "suspended-fourth", "M7": "major-seventh"}  # 표시 글자를 원본대로 강제
+TEXT_KINDS = {"add9": "other", "2": "other", "sus": "suspended-fourth", "M7": "major-seventh",
+              "(sus4)": "suspended-fourth", "7(sus4)": "other", "7(#11)": "other",
+              "o7": "diminished-seventh"}  # 표시 글자를 원본대로 강제
 
 
 def key_alters(fifths):
@@ -39,9 +41,10 @@ def key_alters(fifths):
 
 def _root(tag, name):
     step, rest = name[0], name[1:]
-    alter = 1 if rest[:1] == "#" else -1 if rest[:1] == "b" else 0
+    n = 2 if rest[:2] == "##" else 1 if rest[:1] in "#b" and rest else 0  # ## = 겹올림(D#/F##)
+    alter = n if rest[:1] == "#" else -1 if n else 0
     x = f"<{tag}-step>{step}</{tag}-step>" + (f"<{tag}-alter>{alter}</{tag}-alter>" if alter else "")
-    return x, rest[1:] if alter else rest
+    return x, rest[n:]
 
 
 def harmony(sym, offset=0):
