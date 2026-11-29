@@ -4,7 +4,7 @@
 #
 # - 코드와 악보, 로컬에서 변환해 둔 .cache/(MusicXML)를 ~/sheet 로 복사한다.
 #   서버에는 MuseScore가 없으므로 .mscz는 반드시 로컬에서 먼저 변환돼 있어야 한다
-#   (로컬에서 `uv run server.py`를 한 번 켜면 변환된다). rsync -a로 수정 시각을 유지해 캐시가 최신으로 인식된다.
+#   (로컬에서 `uv run convert.py`로 변환). rsync -a로 수정 시각을 유지해 캐시가 최신으로 인식된다.
 # - Docker 컨테이너 "sheet"로 127.0.0.1:8010 에 띄운다 (재부팅 시 자동 시작).
 # - nginx(sheet.nokponch.org → 127.0.0.1:8010) 설정은 처음 한 번만 sudo로 적용 (아래 출력 참고).
 set -euo pipefail
@@ -22,7 +22,7 @@ while IFS= read -r -d '' src; do
   if [[ ! -f "$out" || "$out" -ot "$src" ]]; then echo "[경고] 변환 안 됨: $src"; stale=1; fi
 done < <(find hymn ccm -name '*.mscz' -not -path '*/.mscbackup/*' -print0)
 if (( stale )); then
-  echo "로컬에서 'uv run server.py'를 켜서 변환이 끝난 뒤 다시 실행하세요. (그대로 진행하려면 FORCE=1)"
+  echo "로컬에서 'uv run convert.py'로 변환한 뒤 다시 실행하세요. (그대로 진행하려면 FORCE=1)"
   [[ "${FORCE:-0}" == 1 ]] || exit 1
 fi
 

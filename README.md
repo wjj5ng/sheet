@@ -20,14 +20,14 @@ uv run server.py --port 9000
 ```
 
 - 코드·악보·`.cache/`를 서버 `~/sheet`로 복사하고 Docker 컨테이너 `sheet`(127.0.0.1:8010, 재부팅 시 자동 시작)로 띄운다.
-- 서버에는 MuseScore가 없으므로 `.mscz`는 로컬에서 변환된 `.cache/`를 그대로 쓴다. 악보를 추가·수정했으면 로컬에서 `uv run server.py`로 변환을 마친 뒤 배포한다 (변환 안 된 파일이 있으면 스크립트가 멈춘다).
+- 서버에는 MuseScore가 없으므로 `.mscz`는 로컬에서 변환된 `.cache/`를 그대로 쓴다. 악보를 추가·수정했으면 로컬에서 `uv run convert.py`로 변환한 뒤 배포한다 (변환 안 된 파일이 있으면 스크립트가 멈춘다).
 - nginx 설정(`deploy/nginx-sheet.conf`)은 처음 한 번만 sudo로 적용한다 — 스크립트가 명령을 출력한다.
 
 ## 악보 넣기
 
 ```
 hymn/001.mscz                         ← 파일을 바로 넣어도 되고
-ccm/생수의강/생수의강.musicxml          ← 곡 폴더에 넣어도 됨 (.musicxml 우선)
+ccm/생수의강/생수의강.musicxml          ← 곡 폴더에 넣어도 됨 (.mscz 우선)
 ```
 
 - 지원 형식: `.mscz`(MuseScore), `.musicxml`/`.xml`. 넣고 새로고침하면 목록에 바로 나타난다.
@@ -38,6 +38,7 @@ ccm/생수의강/생수의강.musicxml          ← 곡 폴더에 넣어도 됨 
 
 | 파일 | 역할 |
 |---|---|
+| `convert.py` | 서버 없이 `.mscz` → `.cache/` 변환 (`--force` 전부 다시, 파일/폴더 지정 가능) |
 | `server.py` | 정적 파일, `/api/songs`(폴더 스캔), `/score/…`(MusicXML 제공, mscz 변환) |
 | `web/index.html`, `web/style.css` | 화면 |
 | `web/app.js` | 목록·검색, Verovio로 렌더링·조옮김, PDF/PNG 내보내기 |

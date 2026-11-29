@@ -8,7 +8,7 @@
 
 hymn/, ccm/ 폴더를 요청마다 스캔하므로 악보를 넣기만 하면 바로 목록에 나타난다.
   <분류>/<아무이름>.mscz | .musicxml               (파일을 바로 넣기)
-  <분류>/<곡폴더>/<아무이름>.musicxml | .mscz      (곡 폴더 안의 첫 파일 사용, .musicxml 우선)
+  <분류>/<곡폴더>/<아무이름>.musicxml | .mscz      (곡 폴더 안의 첫 파일 사용, .mscz 우선)
 .mscz(MuseScore)는 MuseScore 4 CLI로 MusicXML로 변환해 .cache/에 보관한다.
 제목이 "28장 복의 근원 강림하사"처럼 시작하거나 파일/폴더 이름이 숫자로 시작하면 장 번호로 쓴다.
 """
@@ -153,7 +153,7 @@ def read_meta(path: str, mtime: float) -> dict:  # mtime: 파일이 바뀌면 �
 def pick_source(entry: Path) -> tuple[Path, str] | None:
     if entry.is_dir():
         files = sorted(p for p in entry.iterdir() if p.suffix.lower() in SRC_EXT)
-        files.sort(key=lambda p: p.suffix.lower() == ".mscz")  # musicxml 우선
+        files.sort(key=lambda p: p.suffix.lower() != ".mscz")  # mscz 우선 (스타일·MuseScore 수정 반영)
         return (files[0], entry.name) if files else None
     if entry.suffix.lower() in SRC_EXT:
         return entry, entry.stem
