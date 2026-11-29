@@ -81,6 +81,8 @@ def note_xml(tok, tie_stop):
     pitch, dur, rest = parts[0], int(parts[1]), parts[2:]
     flags = {p for p in rest if p in "~()"}
     lyric = next((p for p in rest if p not in "~()"), None)
+    if lyric is None and pitch != "r" and not tie_stop:  # 가사 없는 음표엔 "-", 붙임줄 뒷음 제외 (스킬 표기 규칙)
+        lyric = "-"
     typ, dots = TYPES[dur]
     x = "<note>"
     if pitch == "r":

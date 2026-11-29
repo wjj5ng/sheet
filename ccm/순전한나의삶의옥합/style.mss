@@ -21,5 +21,6 @@
     <voltaPosAbove x="0" y="-6.5"/>
     <chordSymbolAPosAbove x="0" y="-1.5"/>
     <showMeasureNumber>0</showMeasureNumber>
+    <enableVerticalSpread>0</enableVerticalSpread>
   </Style>
 </museScore>

@@ -61,7 +61,7 @@ MEASURES = [
     (M25, [(0, "A"), (8, "E/G#")], {"repeat_start": True}),
     (M26, [(0, "F#m"), (8, "A/E")]), (M27, [(0, "D"), (8, "A/C#")]),
     (M28, [(0, "Bm"), (8, "E7")]), (M25, [(0, "A"), (8, "E/G#")]),
-    (M26, [(0, "F#m"), (3, "F#m/E"), (8, "B/Eb")]),
+    (M26, [(0, "F#m"), (3, "F#m/E"), (8, "B/D#")]),
     (M31, [(0, "D9"), (8, "A/C#"), (11, "E7")]),
     (M32, [(0, "A"), (12, "D/E")], {"ending": (1, "start"), "ending_end": (1, "stop"), "repeat_end": True}),
     (M33, [(0, "A")], {"ending": (2, "start"), "ending_end": (2, "stop"), "final": True}),
