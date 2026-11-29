@@ -1,7 +1,7 @@
 """예수 좋은 내 친구 (My Best Friend, Joel Houston & Marty Sampson) — 원본 이미지 직접 전사.
 
-렌더: bash .claude/skills/sheet-music-musescore/scripts/render.sh output/예수좋은내친구/예수좋은내친구.musicxml \
-       output/예수좋은내친구 --style output/예수좋은내친구/style.mss
+렌더: bash .claude/skills/sheet-music-musescore/scripts/render.sh ccm/예수좋은내친구/예수좋은내친구.musicxml \
+       ccm/예수좋은내친구 --style ccm/예수좋은내친구/style.mss
 """
 import sys
 from pathlib import Path

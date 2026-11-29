@@ -198,14 +198,21 @@ const viewWidth = () => {
   return Math.max(200, Math.min(DESKTOP_PAGE_PX, el.clientWidth - pad));
 };
 
-/** 실제 글꼴로 화면 밖에 그려서, 같은 줄에서 옆 가사와 겹치거나 붙은 가사 글자 수를 센다 */
-function lyricOverlaps(svgs, width) {
+/**
+ * 실제 글꼴로 화면 밖에 그려서 가사가 읽기 어려운 곳을 센다.
+ * - overlap: 같은 줄에서 옆 가사와 겹치거나 붙은 가사 글자 수 (가로)
+ * - tight: 바로 위 음표 머리·꼬리·덧줄 등에 붙거나 겹친 가사 글자 수 (세로)
+ * Verovio는 자기 기본 글꼴 크기로 가사 자리를 잡는데, 화면에서는 굵은 한글 고딕이라 글자가 더 크다. 그래서 그린 뒤에 잰다.
+ */
+const NOTE_PARTS = ".notehead, .stem, .flag, .beam, .ledgerLines, .accid, .dots";
+function measureLyrics(svgs, width) {
   const box = document.createElement("div");
   box.style.cssText = `position:absolute;left:-10000px;top:0;width:${width}px;visibility:hidden`;
   box.innerHTML = svgs.map((s) => `<div class="page">${s}</div>`).join("");
   document.body.appendChild(box);
-  let n = 0;
+  let overlap = 0, tight = 0;
   for (const svg of box.querySelectorAll(".page > svg")) {
+    const parts = [...svg.querySelectorAll(NOTE_PARTS)].map((e) => e.getBoundingClientRect()).filter((b) => b.width || b.height);
     const rows = new Map();
     for (const t of svg.querySelectorAll(".syl text")) {
       const b = t.getBoundingClientRect();
@@ -213,15 +220,38 @@ function lyricOverlaps(svgs, width) {
       const k = Math.round(b.y);
       if (!rows.has(k)) rows.set(k, []);
       rows.get(k).push(b);
+      // 세로: 글자와 가로로 겹치는 음표 부분 중 글자 위쪽에서 끝나는 것(아랫변이 글자 가운데보다 위)이
+      // 글자 윗변에서 글자 높이의 20% 안까지 내려오면 붙은 것으로 본다.
+      // 아래 오선(찬송가 4성부)에서 위로 올라온 꼬리처럼 글자 아래쪽에 걸친 것은 여백으로 해결되지 않으므로 세지 않는다
+      const need = b.height * 0.2, mid = b.top + b.height / 2;
+      if (parts.some((n) => n.right > b.left && n.left < b.right && n.bottom < mid && n.bottom > b.top - need)) tight++;
     }
     for (const r of rows.values()) {
       r.sort((a, b) => a.x - b.x);
       // 붙어 있어도 읽기 어려우므로 글자 높이의 15%만큼은 떨어져 있어야 통과
-      for (let i = 1; i < r.length; i++) if (r[i].x < r[i - 1].right + r[i].height * 0.15) n++;
+      for (let i = 1; i < r.length; i++) if (r[i].x < r[i - 1].right + r[i].height * 0.15) overlap++;
     }
   }
   box.remove();
-  return n;
+  return { overlap, tight };
+}
+
+/**
+ * 가사 위 여백(lyricTopMinMargin)을 작은 값부터 올려 가며 그려 보고, 가사가 위 음표에 붙지 않는 가장 작은 값을 고른다.
+ * 낮은 음(덧줄)이 없는 곡은 촘촘하게, 있는 곡만 필요한 만큼 벌어진다. draw(여백) → svgs
+ */
+const LYRIC_TOPS = [3, 4, 5, 6, 8];
+// '원본' 보기에서 줄 안 간격 배분 후보 (Verovio 기본 0.6 → 짧은 음표에 자리를 점점 더 줌)
+const SPREADS = [0.6, 0.5, 0.4, 0.3, 0.2]; // Verovio MEI 단위 = 오선 한 칸의 절반
+function pickLyricTop(draw, width) {
+  let best = null;
+  for (const lt of LYRIC_TOPS) {
+    const svgs = draw(lt);
+    const n = measureLyrics(svgs, width).tight;
+    if (!best || n < best.n) best = { lt, svgs, n };
+    if (n === 0) break;
+  }
+  return best;
 }
 
 let lastSvgs = [];
@@ -237,7 +267,7 @@ async function renderScore() {
     const page = pageLayout(xml);
     const wantSystems = systemCount(xml, page);
     const render = ({ breaks, adjustPageHeight = false, spacingLinear = 0.25, spacingNonLinear = 0.6, spacingStaff = 6,
-      spacingSystem = 8, lyricSize = 5, lyricTopMinMargin = 3, layout = page.options }) => {
+      spacingSystem = 8, lyricSize = 5, lyricTopMinMargin = LYRIC_TOPS[0], layout = page.options }) => {
       tk.setOptions({
         ...layout,
         scale: 40, lyricSize, lyricTopMinMargin, spacingLinear, spacingNonLinear, spacingStaff, spacingSystem,
@@ -275,32 +305,68 @@ async function renderScore() {
         pageHeight: Math.round(pageWidth * page.options.pageHeight / page.options.pageWidth),
         pageMarginLeft: m, pageMarginRight: m, pageMarginTop: m, pageMarginBottom: m });
       layoutUsed = at(11);
-      // Verovio는 한글 굵은 고딕의 폭을 실제보다 좁게 잡아 가사가 겹칠 수 있다.
+      // 세로: 가사가 위 음표에 붙지 않는 가장 작은 가사 위 여백을 먼저 고른다
+      const lyricTopMinMargin = pickLyricTop((lt) => render({ breaks: "auto", layout: at(11), spacingLinear: 0.3, lyricTopMinMargin: lt }), view).lt;
+      // 가로: Verovio는 한글 굵은 고딕의 폭을 실제보다 좁게 잡아 가사가 겹칠 수 있다.
       // 음표 간격을 조금씩 넓혀 가며 그려 보고, 화면에서 실제로 가사가 겹치지 않는 가장 좁은 간격을 고른다
       let best = null;
       for (const spacingLinear of [0.3, 0.35, 0.4, 0.45, 0.5]) {
-        const s = render({ breaks: "auto", layout: at(11), spacingLinear });
-        const n = lyricOverlaps(s, view);
+        const s = render({ breaks: "auto", layout: at(11), spacingLinear, lyricTopMinMargin });
+        const n = measureLyrics(s, view).overlap;
         if (!best || n < best.n) best = { s, n };
         if (n === 0) break;
       }
       svgs = best.s;
     } else if (!wantSystems) {
-      svgs = render({ breaks: "auto" }); // 줄 나눔 정보 없는 파일: 전부 자동 배치
+      // 줄 나눔 정보 없는 파일: 전부 자동 배치
+      svgs = pickLyricTop((lt) => render({ breaks: "auto", lyricTopMinMargin: lt }), viewWidth()).svgs;
     } else {
       // MuseScore가 정한 줄·페이지 나눔을 그대로 사용(encoded) → 한 줄 마디 수·페이지 수가 MuseScore와 같다.
       // Verovio 간격이 MuseScore보다 조금 넓어 한 줄에 안 들어가거나(줄이 더 나뉨) 페이지 아래로 넘치면 간격을 좁혀 다시 배치
-      // 가로(음표 간격) → 세로(줄 사이·오선 사이·가사 위 여백) → 마지막으로 가사 크기 순으로 조금씩 좁힌다
-      const tight = { spacingSystem: 4, spacingStaff: 4, lyricTopMinMargin: 2 };
-      const tighter = { spacingSystem: 2, spacingStaff: 2, lyricTopMinMargin: 1.5 };
+      // 가로(음표 간격) → 세로(줄 사이·오선 사이) → 마지막으로 가사 크기 순으로 조금씩 좁힌다.
+      // 가사 위 여백은 먼저 곡마다 고르고(pickLyricTop) 줄이지 않는다 — 좁히면 낮은 음(덧줄) 밑 가사가 음표에 붙어 읽기 어렵다
+      const lyricTopMinMargin = pickLyricTop((lt) => render({ breaks: "encoded", lyricTopMinMargin: lt }), viewWidth()).lt;
+      const tight = { spacingSystem: 4, spacingStaff: 4 };
+      const tighter = { spacingSystem: 2, spacingStaff: 2 };
       const tries = [{}, { spacingLinear: 0.2 }, { spacingSystem: 5 }, tight, { ...tight, spacingLinear: 0.2 },
         { ...tighter, spacingLinear: 0.2 }, { ...tighter, spacingLinear: 0.15 }, { ...tighter, spacingLinear: 0.15, lyricSize: 4.5 }];
-      const ok = tries.find((t) => {
-        const s = render({ ...t, breaks: "encoded", adjustPageHeight: true });
-        return countSystems(s) === wantSystems && fits(s);
-      });
+      const fitsEncoded = (t) => {
+        const s = render({ ...t, lyricTopMinMargin, breaks: "encoded", adjustPageHeight: true });
+        return countSystems(s) === wantSystems && fits(s) ? s : null;
+      };
+      const width = viewWidth();
+      let ok = tries.find(fitsEncoded), overlap = Infinity;
+      if (ok) {
+        // 가로: 줄마다 마디 수가 정해져 있고 줄은 폭 끝까지 늘어나므로 전체 간격을 넓혀도 소용없다.
+        // 대신 줄 안 간격 배분(spacingNonLinear: 작을수록 짧은 음표에도 자리를 더 줌)을 바꿔 가며,
+        // 화면에서 실제로 가사가 옆 가사와 붙지 않는 배치를 고른다
+        let best = null;
+        for (const spacingNonLinear of SPREADS) {
+          const t = { ...ok, spacingNonLinear };
+          const s = fitsEncoded(t);
+          if (!s) continue;
+          const n = measureLyrics(s, width).overlap;
+          if (!best || n < best.n) best = { t, n };
+          if (n === 0) break;
+        }
+        if (best) ({ t: ok, n: overlap } = best);
+      }
       // 끝내 안 맞으면 줄 나눔만 지키고 페이지는 자동으로 나눈다
-      svgs = ok ? render({ ...ok, breaks: "encoded" }) : render({ ...tries.at(-1), breaks: "line" });
+      svgs = ok ? render({ ...ok, lyricTopMinMargin, breaks: "encoded" }) : render({ ...tries.at(-1), lyricTopMinMargin, breaks: "line" });
+      if (overlap > 0) {
+        // 16분음표가 빽빽한 마디가 한 줄에 몰려 있으면 MuseScore 줄 나눔으로는 가사 자리가 모자란다.
+        // 그 곡만 Verovio가 줄을 다시 나누게 해서(음표 간격을 넓혀 가며) 가사 겹침이 줄어들면 그 배치를 쓴다.
+        // 페이지 수가 늘어나는 배치는 쓰지 않는다
+        const pages = svgs.length;
+        let n0 = ok ? overlap : measureLyrics(svgs, width).overlap;
+        for (const spacingLinear of [0.25, 0.3, 0.35, 0.4]) {
+          const s = render({ lyricTopMinMargin, breaks: "auto", spacingLinear });
+          if (s.length > pages) break;
+          const n = measureLyrics(s, width).overlap;
+          if (n < n0) ({ s: svgs, n: n0 } = { s, n });
+          if (n0 === 0) break;
+        }
+      }
     }
     if (id !== state.renderId) return;
     lastSvgs = svgs;
