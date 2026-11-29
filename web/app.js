@@ -24,6 +24,86 @@ function transposeOpt(song, shift) {
   return (shift > 0 ? "+" : "-") + KEY_VRV[mod12(pcOf(song.fifths) + shift)];
 }
 
+/* 곡 중간 전조 보정
+   Verovio transpose는 첫 조표 기준 간격(5도권 차이)을 뒤 조표에도 그대로 더한다.
+   예) B♭→B 전조 곡을 반음 내리면(B♭→A, +5) 뒤 B(♯5)가 A♯(♯10)이 된다.
+   → 뒤 조표 구간을 조옮김 결과 조표가 가장 작아지도록 원본에서 미리 이명동음 조로 바꿔 적는다(B → C♭).
+   조표 ±12(5도권 한 바퀴) = 음이름 한 글자 이동: 올림(♯)→내림(♭) 쪽은 글자 위로(B→C♭), 반대는 아래로. */
+const VRV_FIFTHS = { C: 0, Db: -5, D: 2, Eb: -3, E: 4, F: -1, "F#": 6, G: 1, Ab: -4, A: 3, Bb: -2, B: 5 };
+const STEPS = "CDEFGAB";
+const STEP_PC = [0, 2, 4, 5, 7, 9, 11];
+const ACC_NAME = { "-2": "flat-flat", "-1": "flat", 0: "natural", 1: "sharp", 2: "double-sharp" };
+
+/** el(<pitch>/<root>/<bass>) 음이름을 k 바퀴(-1: ♯→♭ 쪽, +1: ♭→♯ 쪽) 이명동음으로 바꾼다 */
+function respellPitch(el, pre, k) {
+  const child = (name) => [...el.children].find((c) => c.tagName === pre + name);
+  const stepEl = child("step");
+  if (!stepEl) return;
+  const i = STEPS.indexOf(stepEl.textContent.trim());
+  const ni = (i - k + 7) % 7; // k=-1 → 다음 글자, k=+1 → 앞 글자
+  const gap = k < 0 ? mod12(STEP_PC[ni] - STEP_PC[i]) : mod12(STEP_PC[i] - STEP_PC[ni]);
+  let alterEl = child("alter");
+  const alter = (alterEl ? Math.round(+alterEl.textContent) : 0) + (k < 0 ? -gap : gap);
+  stepEl.textContent = STEPS[ni];
+  if (alter === 0) alterEl?.remove();
+  else {
+    if (!alterEl) {
+      alterEl = el.ownerDocument.createElement(pre + "alter");
+      stepEl.after(alterEl);
+    }
+    alterEl.textContent = String(alter);
+  }
+  const octEl = child("octave"); // <pitch>만: B→C♭은 한 옥타브 위 글자, C→B♯은 아래
+  if (octEl && ((k < 0 && ni === 0) || (k > 0 && i === 0))) octEl.textContent = String(+octEl.textContent - k);
+  const acc = pre === "" && [...el.parentNode.children].find((c) => c.tagName === "accidental");
+  if (acc && ACC_NAME[alter]) acc.textContent = ACC_NAME[alter];
+}
+
+/** 5도권 위치(line of fifths): C=0, G=1, F=-1, ♯ 하나당 +7 — Verovio는 조옮김 간격 d를 이 값에 더한다 */
+const LOF_STEP = { F: -1, C: 0, G: 1, D: 2, A: 3, E: 4, B: 5 };
+const lofOf = (el, pre) => {
+  const get = (name) => [...el.children].find((c) => c.tagName === pre + name)?.textContent.trim();
+  return LOF_STEP[get("step")] + 7 * Math.round(+(get("alter") || 0));
+};
+
+/**
+ * 조옮김 전 MusicXML 보정 (shift≠0일 때만)
+ * 1) 곡 중간 전조: 뒤 조표 구간을 조옮김 결과 조표가 가장 작아지는 이명동음 조로 바꿔 적는다.
+ * 2) 코드명: 조옮김 결과가 F♭·C♭·E♯·B♯·겹올림/겹내림(5도권 G♭~A♯ 밖)이 되면 같은 소리의 흔한 이름으로
+ *    (예: B장조 원본 F°7을 반음 내리면 F♭°7 → E°7). 원래 조에서는 원본 표기를 그대로 둔다.
+ */
+function respellKeyChanges(xml, song, shift) {
+  if (!shift) return xml;
+  const keyChange = new Set(xml.match(/<fifths>\s*-?\d+/g)).size >= 2;
+  if (!keyChange && !xml.includes("<harmony")) return xml;
+  const d = VRV_FIFTHS[KEY_VRV[mod12(pcOf(song.fifths) + shift)]] - song.fifths;
+  const doc = new DOMParser().parseFromString(xml, "application/xml");
+  if (doc.getElementsByTagName("parsererror").length) return xml;
+  let k = 0, changed = false;
+  for (const el of doc.querySelectorAll("key, pitch, root, bass")) { // 문서 순서, 고정 목록
+    const tag = el.tagName;
+    if (tag === "key") {
+      const fEl = [...el.children].find((c) => c.tagName === "fifths");
+      if (!fEl || !keyChange) continue;
+      const f = +fEl.textContent;
+      // 조옮김 후 조표 개수가 가장 적은 표기 (같으면 원래 표기 유지)
+      const best = [f, f - 12, f + 12].reduce((a, b) => (Math.abs(b + d) < Math.abs(a + d) ? b : a));
+      k = (best - f) / 12;
+      if (k) { fEl.textContent = String(best); changed = true; }
+    } else if (tag === "pitch") {
+      if (k) respellPitch(el, "", k);
+    } else {
+      const pre = tag + "-";
+      if (k) respellPitch(el, pre, k);
+      const out = lofOf(el, pre) + d; // 조옮김 결과 코드 근음/베이스의 5도권 위치
+      if (Number.isNaN(out)) continue;
+      const kk = out > 10 ? -1 : out < -6 ? 1 : 0; // A♯(10) 초과·G♭(-6) 미만 → 한 바퀴 이명동음
+      if (kk) { respellPitch(el, pre, kk); changed = true; }
+    }
+  }
+  return changed ? new XMLSerializer().serializeToString(doc) : xml;
+}
+
 /* ───────── 초성 검색 ───────── */
 const CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
 const choseong = (s) => [...s].map((c) => {
@@ -186,6 +266,37 @@ const styleSvg = (svg, titleSize = TITLE_SIZE) => svg
  * Verovio가 절 번호를 떼어 낼 때 UTF-8 바이트 0xA0을 NBSP로 오인해 '전'(EC A0 84)·'신'(EC 8B A0) 같은 글자를 깨뜨리기 때문.
  * <elision>으로 이으면 Verovio가 앞부분을 절 번호(label)로, 뒷부분을 가사로 그대로 받는다.
  */
+/**
+ * MuseScore가 내보낸 코드 표기를 Verovio가 원본대로 그리도록 고친다.
+ * Verovio는 <kind text>를 그대로 찍고 <degree>를 괄호로 덧붙이는데, MuseScore는 sus4를 text="4"로 내보내
+ *   Dsus4 → "D4", D(sus4) → "D4", F7(sus4) → text="74" + 7도 degree → "F74(7)",
+ *   F°7 → text="7" use-symbols → "F7" 로 그려진다.
+ */
+const fixChordKinds = (xml) =>
+  xml.replace(/<harmony\b[\s\S]*?<\/harmony>/g, (h) => {
+    const sus = h.match(/<kind text="(7?)4"( parentheses-degrees="yes")?>suspended-fourth<\/kind>/);
+    if (sus) {
+      const [, seven, paren] = sus;
+      h = h.replace(sus[0], `<kind text="${seven}${paren ? "(sus4)" : "sus4"}">suspended-fourth</kind>`);
+      // text="74"에 딸린 7도 추가 degree는 위 글자에 이미 들어갔으므로 뺀다
+      if (seven) h = h.replace(/<degree>\s*<degree-value>7<\/degree-value>\s*(<degree-alter>0<\/degree-alter>\s*)?<degree-type>add<\/degree-type>\s*<\/degree>/, "");
+    }
+    // 괄호 변화음: F#7(#11) → Verovio는 "F#7(add#11)"로 그림 → 글자로 합쳐 원본대로 "(#11)"
+    const kind = h.match(/<kind text="([^"]*)" parentheses-degrees="yes">([^<]*)<\/kind>/);
+    const degs = [...h.matchAll(/<degree>[\s\S]*?<\/degree>/g)].map((m) => m[0]);
+    if (kind && degs.length) {
+      const txt = degs.map((d) => {
+        const v = d.match(/<degree-value>(\d+)/)?.[1];
+        const a = +(d.match(/<degree-alter>(-?\d+)/)?.[1] || 0);
+        const sub = /<degree-type>subtract/.test(d);
+        return (sub ? "no" : "") + (a > 0 ? "#" : a < 0 ? "b" : "") + v;
+      }).join(",");
+      h = h.replace(kind[0], `<kind text="${kind[1]}(${txt})">${kind[2]}</kind>`);
+      for (const d of degs) h = h.replace(d, "");
+    }
+    return h.replace('<kind text="7" use-symbols="yes">diminished-seventh</kind>', '<kind text="°7">diminished-seventh</kind>');
+  });
+
 const fixVerseLabels = (xml) =>
   xml.replace(/<text>(\s*\d+\.)\s*([^<]+)<\/text>/g, "<text>$1</text><elision> </elision><text>$2</text>");
 
@@ -280,7 +391,7 @@ async function renderScore() {
         transpose: transposeOpt(song, state.shift),
         svgViewBox: true,
       });
-      tk.loadData(fixVerseLabels(xml));
+      tk.loadData(fixChordKinds(fixVerseLabels(respellKeyChanges(xml, song, state.shift))));
       const svgs = [];
       // 페이지 폭이 좁으면 제목도 그만큼 작게 (작곡자 이름과 겹치지 않도록)
       const titleSize = TITLE_SIZE * Math.min(1, layout.pageWidth / page.options.pageWidth);
