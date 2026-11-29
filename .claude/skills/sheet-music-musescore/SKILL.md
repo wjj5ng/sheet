@@ -36,7 +36,7 @@ description: 악보 이미지(JPG/PNG)나 PDF를 보고 단선율+코드+가사 
 | `$S/omr.sh` | Audiveris 자동 인식 (고해상도 인쇄 악보만 시도할 가치) |
 | `references/example_build.py` | 예시 (감사와찬양드리며: 2절, 도돌이표, 1·2번 괄호) |
 
-다른 예시: `ccm/생수의강/build.py` (셋잇단, `breaks`로 원본 줄 배치), `ccm/감사함으로/build.py` (초기 단독 버전, 참고만).
+다른 예시: `ccm/생수의강/build.py` (셋잇단, `breaks`로 원본 줄 배치), `ccm/순전한나의삶의옥합/build.py` (곡별 `style.mss`, `--stretch`).
 도구: MuseScore 4 `/Applications/MuseScore 4.app/Contents/MacOS/mscore` (`MSCORE` 환경변수로 변경 가능), Audiveris 5.11 `/Applications/Audiveris.app`.
 
 ## 절차

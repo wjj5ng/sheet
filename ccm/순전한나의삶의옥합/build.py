@@ -1,7 +1,7 @@
 """순전한 나의 삶의 옥합 (오세광) — 원본 이미지 직접 전사.
 
 렌더 (프로젝트 루트에서):
-  python3 ccm/순전한나의삶의옥합/build.py
+  uv run --no-project ccm/순전한나의삶의옥합/build.py
   bash .claude/skills/sheet-music-musescore/scripts/render.sh ccm/순전한나의삶의옥합/순전한나의삶의옥합.musicxml \
        ccm/순전한나의삶의옥합 --style ccm/순전한나의삶의옥합/style.mss --stretch "16=2.2,30=1.6"
   (--stretch: 16·30마디 코드가 가로로 부딪혀 줄 전체 코드가 위로 뜨는 것 방지)

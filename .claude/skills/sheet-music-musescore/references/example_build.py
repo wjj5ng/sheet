@@ -51,6 +51,5 @@ MEASURES = [
 ]
 
 if __name__ == "__main__":
-    xml = build("감사와 찬양 드리며", "Words and Music by Billy Funk", 4, MEASURES,
-                subtitle="(For the Lord is good)")
+    xml = build("감사와 찬양 드리며", "", 4, MEASURES)  # 제목만 (작곡가·부제는 docstring에)
     Path(__file__).with_name("감사와찬양드리며.musicxml").write_text(xml, encoding="utf-8")
