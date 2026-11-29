@@ -55,5 +55,5 @@ MEASURES = [
 
 
 if __name__ == "__main__":
-    xml = build("보라 너희는 두려워 말고", "뜨인돌 이연수", 1, MEASURES, breaks=[6, 10, 14, 19])
+    xml = build("보라 너희는 두려워 말고", "", 1, MEASURES, breaks=[6, 10, 14, 19])
     Path(__file__).with_name("보라너희는두려워말고.musicxml").write_text(xml, encoding="utf-8")

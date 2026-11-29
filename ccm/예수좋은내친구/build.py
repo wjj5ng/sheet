@@ -59,6 +59,5 @@ MEASURES = [
 ]
 
 if __name__ == "__main__":
-    xml = build("예수 좋은 내 친구", "Houston & Marty Samson", 3, MEASURES,
-                subtitle="My Best Friend", breaks=[3, 5, 9, 12, 15, 18, 22, 26], time_symbol="common", spatium=1.75, vmargin=8)
+    xml = build("예수 좋은 내 친구", "", 3, MEASURES, breaks=[3, 5, 9, 12, 15, 18, 22, 26], time_symbol="common", spatium=1.75, vmargin=8)
     Path(__file__).with_name("예수좋은내친구.musicxml").write_text(xml, encoding="utf-8")

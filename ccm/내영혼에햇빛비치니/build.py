@@ -39,6 +39,5 @@ MEASURES = [
 ]
 
 if __name__ == "__main__":
-    xml = build("내 영혼에 햇빛 비치니", "Chord by HIRAM", -1, MEASURES,
-                subtitle="새찬송가 428장", breaks=[6, 10, 14])
+    xml = build("내 영혼에 햇빛 비치니", "", -1, MEASURES, breaks=[6, 10, 14])
     Path(__file__).with_name("내영혼에햇빛비치니.musicxml").write_text(xml, encoding="utf-8")

@@ -68,6 +68,5 @@ MEASURES = [
 ]
 
 if __name__ == "__main__":
-    xml = build("예수님은 누구신가", "F.S.Miller 작사 / J.J.Rousseau 작곡", 0, MEASURES,
-                subtitle="(새찬송가 96)", breaks=[5, 9, 13, 18])
+    xml = build("예수님은 누구신가", "", 0, MEASURES, breaks=[5, 9, 13, 18])
     Path(__file__).with_name("예수님은누구신가.musicxml").write_text(xml, encoding="utf-8")

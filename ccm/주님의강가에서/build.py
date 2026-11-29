@@ -49,5 +49,5 @@ MEASURES = INTRO + [
 ]
 
 if __name__ == "__main__":
-    xml = build("주님의 강가에서", "작사·작곡 김석호", 1, MEASURES, per_line=4)
+    xml = build("주님의 강가에서", "", 1, MEASURES, per_line=4)
     Path(__file__).with_name("주님의강가에서.musicxml").write_text(xml, encoding="utf-8")

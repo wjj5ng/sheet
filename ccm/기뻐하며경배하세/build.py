@@ -34,6 +34,5 @@ MEASURES = [
 ]
 
 if __name__ == "__main__":
-    xml = build("기뻐하며 경배하세", "작곡 L.van Beethoven · 작사 H.van Dyke · 편곡 강명식", -1, MEASURES,
-                subtitle="새찬송가 64장", breaks=[5, 9, 14])
+    xml = build("기뻐하며 경배하세", "", -1, MEASURES, breaks=[5, 9, 14])
     Path(__file__).with_name("기뻐하며경배하세.musicxml").write_text(xml, encoding="utf-8")

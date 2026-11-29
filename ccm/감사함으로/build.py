@@ -140,8 +140,7 @@ def build():
             '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">\n'
             '<score-partwise version="3.1">'
             "<work><work-title>감사함으로</work-title></work>"
-            '<identification><creator type="composer">Words &amp; Music by 심종호</creator></identification>'
-            # A4, 좌우 여백 10mm(57 tenths)·상하 15mm
+                        # A4, 좌우 여백 10mm(57 tenths)·상하 15mm
             "<defaults><scaling><millimeters>7</millimeters><tenths>40</tenths></scaling>"
             "<page-layout><page-height>1697</page-height><page-width>1200</page-width>"
             '<page-margins type="both"><left-margin>57</left-margin><right-margin>57</right-margin>'

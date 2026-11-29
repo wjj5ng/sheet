@@ -68,6 +68,6 @@ MEASURES = [
 ]
 
 if __name__ == "__main__":
-    xml = build("순전한 나의 삶의 옥합", "오세광", 3, MEASURES, subtitle="(삶의 옥합)",
+    xml = build("순전한 나의 삶의 옥합", "", 3, MEASURES,
                 breaks=[6, 10, 14, 18, 23, 27, 30, 32], spatium=1.75, vmargin=6)
     Path(__file__).with_name("순전한나의삶의옥합.musicxml").write_text(xml, encoding="utf-8")

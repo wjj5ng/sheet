@@ -67,5 +67,5 @@ MEASURES[0][2]["pickup"] = True  # 원본 마디 번호가 0부터 (둘째 줄 5
 MEASURES[-1][2]["final"] = True
 
 if __name__ == "__main__":
-    xml = build("예수님만을 더욱 사랑", "강명식", -1, MEASURES, breaks=[6, 11, 16, 21, 26])
+    xml = build("예수님만을 더욱 사랑", "", -1, MEASURES, breaks=[6, 11, 16, 21, 26])
     Path(__file__).with_name("예수님만을더욱사랑.musicxml").write_text(xml, encoding="utf-8")

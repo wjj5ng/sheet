@@ -40,6 +40,6 @@ MEASURES = [
 ]
 
 if __name__ == "__main__":
-    xml = build("생수의 강", "", 1, MEASURES, subtitle="요 7:38-39, 민 21:17",
+    xml = build("생수의 강", "", 1, MEASURES,
                 breaks=[4, 8, 13, 19])  # 원본 줄 배치 (3·4·5·6·6마디)
     Path(__file__).with_name("생수의강.musicxml").write_text(xml, encoding="utf-8")
