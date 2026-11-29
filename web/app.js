@@ -583,18 +583,14 @@ async function exportAs(kind) {
       pdf.setProperties({ title: `${state.current.title} (${keyName(state.current, state.shift)})` });
       download(pdf.output("blob"), fileBase() + ".pdf");
     } else {
-      // 여러 페이지는 세로로 이어 붙인 한 장의 PNG
-      // 브라우저 캔버스 크기 제한(iOS 약 16M 픽셀) 안에 들도록 여러 장이면 줄여서 붙인다
+      // 페이지마다 따로 PNG (여러 장이면 파일명 뒤에 _1, _2 …)
       const n = canvases.length;
-      const { w: DPI_W, h: DPI_H } = pxSize();
-      const s = Math.min(1, Math.sqrt(16e6 / (DPI_W * DPI_H * n)), 32000 / (DPI_H * n));
-      const w = Math.floor(DPI_W * s), h = Math.floor(DPI_H * s);
-      const out = document.createElement("canvas");
-      out.width = w; out.height = h * n;
-      const ctx = out.getContext("2d");
-      canvases.forEach((c, i) => ctx.drawImage(c, 0, i * h, w, h));
-      const blob = await new Promise((r) => out.toBlob(r, "image/png"));
-      download(blob, fileBase() + ".png");
+      for (const [i, c] of canvases.entries()) {
+        const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+        download(blob, fileBase() + (n > 1 ? `_${i + 1}` : "") + ".png");
+        // 연달아 누르면 브라우저가 뒤 파일을 무시할 수 있어 조금 띄운다
+        if (i < n - 1) await new Promise((r) => setTimeout(r, 400));
+      }
     }
   } catch (e) {
     console.error(e);
