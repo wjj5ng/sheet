@@ -322,7 +322,7 @@ function measureLyrics(svgs, width) {
   box.style.cssText = `position:absolute;left:-10000px;top:0;width:${width}px;visibility:hidden`;
   box.innerHTML = svgs.map((s) => `<div class="page">${s}</div>`).join("");
   document.body.appendChild(box);
-  let overlap = 0, tight = 0;
+  let overlap = 0, tight = 0, collide = 0;
   for (const svg of box.querySelectorAll(".page > svg")) {
     const parts = [...svg.querySelectorAll(NOTE_PARTS)].map((e) => e.getBoundingClientRect()).filter((b) => b.width || b.height);
     const rows = new Map();
@@ -341,11 +341,31 @@ function measureLyrics(svgs, width) {
     for (const r of rows.values()) {
       r.sort((a, b) => a.x - b.x);
       // 붙어 있어도 읽기 어려우므로 글자 높이의 15%만큼은 떨어져 있어야 통과
-      for (let i = 1; i < r.length; i++) if (r[i].x < r[i - 1].right + r[i].height * 0.15) overlap++;
+      for (let i = 1; i < r.length; i++) {
+        if (r[i].x < r[i - 1].right + r[i].height * 0.15) overlap++;
+        if (r[i].x < r[i - 1].right) collide++; // 실제로 글자끼리 겹치거나 맞닿음
+      }
     }
   }
   box.remove();
-  return { overlap, tight };
+  return { overlap, tight, collide };
+}
+
+/** 실제로 그려서, 오른쪽 여백(마지막 세로줄) 밖으로 삐져나간 음표·가사가 있는지 */
+function overflowsRight(svgs, width) {
+  const box = document.createElement("div");
+  box.style.cssText = `position:absolute;left:-10000px;top:0;width:${width}px;visibility:hidden`;
+  box.innerHTML = svgs.map((s) => `<div class="page">${s}</div>`).join("");
+  document.body.appendChild(box);
+  let over = false;
+  for (const sys of box.querySelectorAll(".system")) {
+    const lines = [...sys.querySelectorAll(".barLine")].map((e) => e.getBoundingClientRect().right).filter(Boolean);
+    if (!lines.length) continue;
+    const edge = Math.max(...lines) + 2;
+    if ([...sys.querySelectorAll(`${NOTE_PARTS}, .syl text`)].some((e) => e.getBoundingClientRect().right > edge)) { over = true; break; }
+  }
+  box.remove();
+  return over;
 }
 
 /**
@@ -444,16 +464,46 @@ async function renderScore() {
       }
       svgs = best.s;
     } else if (multi && wantSystems) {
-      // 성가대 총보: MuseScore 줄·페이지 나눔 그대로. 보표·줄 간격은 MuseScore가 MusicXML에 적어 둔 값(staff-distance 등)을
-      // Verovio가 그대로 쓰므로 빈 보표가 있어도 간격이 일정하다. 남는 공간은 justifyVertically로 나눠 페이지를 채운다.
-      // 그대로 안 들어가는 페이지가 있을 때만 간격을 좁힌다
+      // 성가대 총보: 보표·줄 간격은 MuseScore가 MusicXML에 적어 둔 값(staff-distance 등)을 Verovio가 그대로 쓰므로
+      // 빈 보표가 있어도 간격이 일정하다. 남는 공간은 justifyVertically로 나눠 페이지를 채운다.
       const lyricTopMinMargin = pickLyricTop((lt) => render({ breaks: "encoded", lyricTopMinMargin: lt, justify: false }), viewWidth()).lt;
-      const tries = [{}, { spacingSystem: 4, spacingStaff: 4 }, { spacingSystem: 2, spacingStaff: 2, groupSpacing: 2 }];
-      const ok = tries.find((t) => {
-        const s = render({ ...t, lyricTopMinMargin, breaks: "encoded", adjustPageHeight: true, justify: false });
-        return countSystems(s) === wantSystems && fits(s);
-      });
-      svgs = ok ? render({ ...ok, lyricTopMinMargin, breaks: "encoded" }) : render({ ...tries.at(-1), lyricTopMinMargin, breaks: "line" });
+      // 총보는 한 장에 보표가 많아 MuseScore 파일의 악보 크기가 작게 잡힌 경우가 많다(예: 오선 한 칸 1.05mm).
+      // 원본의 줄 나눔·페이지 나눔(한 줄에 들어갈 마디, 한 페이지에 들어갈 줄)은 그대로 두고,
+      // 그 배치가 들어가는 한 가장 크게 그린다. 음표·가사 크기는 같은 비율로 함께 커진다.
+      // 크기(unit)를 이분 탐색하며 실제로 그려 확인한다:
+      //  - 줄 수가 원본과 같다(한 줄에 안 들어가 줄이 더 나뉘지 않음)
+      //  - 페이지마다 용지 높이 안에 들어간다
+      //  - 오른쪽 여백 밖으로 넘치는 음표·가사가 없다
+      //  - 가사 글자끼리 실제로 겹치는 곳이 원본 크기보다 늘지 않는다 (가사는 브라우저에서 실제 글꼴로 그려 잰다)
+      const base = page.options.unit;
+      const width = viewWidth();
+      const at = (unit) => ({ ...page.options, unit });
+      // 마디 안 음표 간격: 고정 몫(spacingLinear)을 줄이면 16분음표가 몰린 마디에 자리가 더 간다.
+      // 가사가 실제 글꼴(굵은 고딕)로 겹치지 않는 값을 크기마다 고른다
+      const LINEAR = [0.25, 0.2, 0.15, 0.1];
+      const trial = (unit, spacingLinear) =>
+        render({ layout: at(unit), spacingLinear, lyricTopMinMargin, breaks: "encoded", adjustPageHeight: true, justify: false });
+      const good = (unit) => {
+        for (const spacingLinear of LINEAR) {
+          const s = trial(unit, spacingLinear);
+          if (countSystems(s) !== wantSystems || !fits(s)) return null; // 간격을 바꿔도 줄·페이지는 그대로라 더 볼 필요 없음
+          if (!overflowsRight(s, width) && measureLyrics(s, width).collide === 0) return { unit, spacingLinear };
+        }
+        return null;
+      };
+      let ok = null, lo = base, hi = 12; // Verovio unit 상한 12 (오선 한 칸 2.4mm)
+      ok = good(hi);
+      if (ok) lo = hi;
+      else {
+        ok = good(base);
+        while (hi - lo > 0.125) {
+          const mid = Math.round(((lo + hi) / 2) * 8) / 8;
+          const r = good(mid);
+          if (r) { lo = mid; ok = r; } else hi = mid;
+        }
+      }
+      layoutUsed = at(ok?.unit ?? base);
+      svgs = render({ layout: layoutUsed, spacingLinear: ok?.spacingLinear ?? 0.25, lyricTopMinMargin, breaks: "encoded" });
     } else if (!wantSystems) {
       // 줄 나눔 정보 없는 파일: 전부 자동 배치
       svgs = pickLyricTop((lt) => render({ breaks: "auto", lyricTopMinMargin: lt }), viewWidth()).svgs;
