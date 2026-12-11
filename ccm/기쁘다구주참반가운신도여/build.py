@@ -6,7 +6,8 @@
 편곡: Arr. by L. Mason / Re-ARRANGED BY 아이자야씩스티원
 구성: 1부 D장조 4/4 q=100 (Intro, verse 4절, Interlude, 6/4·2/4 마디) → 2부 A장조 q=108
       (Intro & Outro, verse 3절, pre chorus 3절, chorus). 악보 상단에는 제목만 표기.
-전사 단순화: Intro/Interlude/Intro&Outro의 화음 패턴은 근사(3화음 + 리듬 단일 성부).
+Intro/Interlude 화음: Gmaj7 마디 = B4·D5·F#5 / B4·D5·E5, D/F# 마디 = A4·D5·E5 / A4·D5 번갈아 (원본 450dpi 확대 판독).
+전사 단순화: Interlude 첫 박의 괄호 친 D4(앞 절 끝음 "라")는 첫 화음에 함께 넣음.
 """
 import sys
 from pathlib import Path
@@ -15,15 +16,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".claude/skills/she
 from scorexml import build, fill_dash  # noqa: E402
 
 
-def comp(chord, first=None):
-    """Intro/Interlude 화음 리듬 패턴 (16분음표 16개)"""
-    c = chord
-    f = first or c
-    return f"{f} 2 | {c} 2 | {c} 2 | r 1 | {c} 1 | r 1 | {c} 1 | r 2 | {c} 2 | {c} 2"
+def comp(chords, first=None):
+    """Intro/Interlude 화음 리듬 패턴 (16분음표 16개): X X Y r X r X r Y Y
+    X = 박 머리 화음, Y = 두 번째 화음 (원본에서 두 화음이 번갈아 나옴)"""
+    x, y = chords
+    f = first or x
+    return f"{f} 2 | {x} 2 | {y} 2 | r 1 | {x} 1 | r 1 | {x} 1 | r 2 | {y} 2 | {y} 2"
 
 
-GM = "B4+D5+F#5"
-DF = "A4+D5+F#5"
+GM = ("B4+D5+F#5", "B4+D5+E5")  # Gmaj7
+DF = ("A4+D5+E5", "A4+D5")  # D/F#
 I = {"instr": True}
 
 

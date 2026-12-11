@@ -935,6 +935,8 @@ async function exportSetPdf() {
       const song = songById(it.song);
       setBusy(`PDF 만드는 중… (${k + 1}/${items.length}) ${song.title}`);
       const { svgs, layout } = await layoutSong(song, it.shift, "score");
+      // 첫 페이지 제목 뒤에 콘티 조를 붙인다: "모든 영광을 하나님께 (A)"
+      svgs[0] = svgs[0].replace(/(class="title-big"[^>]*>)([^<]+)/, (_, a, t) => `${a}${t} (${keyName(song, it.shift)})`);
       const pw = layout.pageWidth / 10, ph = layout.pageHeight / 10; // mm
       const orient = pw > ph ? "landscape" : "portrait";
       for (const svg of svgs) {
