@@ -23,6 +23,7 @@
           <button data-cat="hymn">찬송가 <span></span></button>
           <button data-cat="ccm">CCM <span></span></button>
           <button data-cat="choir">성가대 <span></span></button>
+          <button data-cat="set" title="예배별 찬양 콘티">예배 <span></span></button>
         </nav>
       </header>
       <ul class="list" id="list"></ul>
@@ -37,6 +38,11 @@
           <div class="song-sub" id="songSub"></div>
         </div>
 
+        <div class="set-nav" id="setNav" hidden>
+          <button class="icon" id="prevSong" title="이전 곡 ([)">‹</button>
+          <span id="setPos"></span>
+          <button class="icon" id="nextSong" title="다음 곡 (])">›</button>
+        </div>
         <div class="controls">
           <div class="group">
             <span class="label">조</span>
@@ -44,6 +50,7 @@
             <div class="keys" id="keys"></div>
             <button class="icon" id="up" title="반음 올리기 (→)">♯</button>
           </div>
+          <span class="set-key" id="setKeyNote" hidden></span>
           <div class="group">
             <span class="label">음역</span>
             <div class="seg" id="dir">

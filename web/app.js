@@ -116,7 +116,9 @@ const isChoQuery = (q) => /^[ㄱ-ㅎ]+$/.test(q);
 /* ───────── 상태 ───────── */
 const $ = (id) => document.getElementById(id);
 // view: "score" = MuseScore와 같은 줄·페이지 구성, "large" = 다시 배치해 음표·글자를 크게
-const state = { songs: [], cat: "all", q: "", current: null, shift: 0, zoom: 1, cursor: -1, renderId: 0, view: "score" };
+const state = { songs: [], cat: "all", q: "", current: null, shift: 0, zoom: 1, cursor: -1, renderId: 0, view: "score",
+  // 예배 콘티: services = 서버의 예배별 목록, service = 고른 예배, set = 지금 보는 곡의 콘티 안 순서(콘티에서 열었을 때만)
+  services: [], editable: false, service: "sunday", set: null, editing: false };
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 환경 무시 */ } },
@@ -174,8 +176,10 @@ function renderList() {
   for (const b of $("tabs").children) {
     const c = b.dataset.cat;
     b.classList.toggle("on", c === state.cat);
-    b.querySelector("span").textContent = state.songs.filter((s) => (c === "all" || s.category === c) && matches(s, q)).length;
+    b.querySelector("span").textContent = c === "set" ? ""
+      : state.songs.filter((s) => (c === "all" || s.category === c) && matches(s, q)).length;
   }
+  if (state.cat === "set") return renderSetList();
   const songs = visibleSongs();
   const ul = $("list");
   if (!songs.length) {
@@ -578,17 +582,20 @@ function setView(view, { render = true } = {}) {
 
 function setShift(shift, { render = true } = {}) {
   state.shift = Math.max(-11, Math.min(11, shift));
-  store.set("shift:" + state.current.id, state.shift);
+  if (state.set === null) store.set("shift:" + state.current.id, state.shift);
+  else setItemShift(state.set, state.shift); // 콘티에서 연 곡: 콘티의 조를 바꾼다(수정 권한이 있을 때)
   renderKeys();
   writeHash();
   renderList();
   if (render) renderScore();
 }
 
-function openSong(song, shift) {
+function openSong(song, shift, setIndex = null) {
   state.current = song;
+  state.set = setIndex;
   state.shift = Math.max(-11, Math.min(11, shift ?? savedShift(song.id)));
-  store.set("shift:" + song.id, state.shift);
+  if (setIndex === null) store.set("shift:" + song.id, state.shift);
+  renderSetNav();
   $("toolbar").hidden = false;
   $("songTitle").textContent = (song.number ? `${song.number}장 ` : "") + song.title;
   $("songSub").textContent = [song.categoryLabel, song.subtitle, song.composer].filter(Boolean).join(" · ");
@@ -680,18 +687,234 @@ async function exportAs(kind) {
 /* ───────── URL (#song=ccm/생수의강&shift=-2) ───────── */
 function writeHash() {
   const p = new URLSearchParams();
+  if (state.current && state.set !== null) {
+    p.set("set", state.service); p.set("i", state.set + 1);
+    return history.replaceState(null, "", "#" + p.toString());
+  }
   if (state.current) p.set("song", state.current.id);
   if (state.current && state.shift) p.set("shift", state.shift);
   history.replaceState(null, "", "#" + p.toString());
 }
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
+  if (p.has("set")) { // #set=sunday&i=2 → 그 예배 콘티의 2번째 곡
+    const svc = state.services.find((s) => s.id === p.get("set"));
+    if (!svc) return;
+    if (state.service !== svc.id) { state.service = svc.id; store.set("service", svc.id); }
+    state.cat = "set";
+    const i = Math.max(0, (parseInt(p.get("i"), 10) || 1) - 1);
+    if (svc.items[i] && !(state.set === i && state.current?.id === svc.items[i].song)) openSetItem(i);
+    else renderList();
+    return;
+  }
   const song = state.songs.find((s) => s.id === p.get("song")?.normalize("NFC"));
   const shift = p.has("shift") ? parseInt(p.get("shift"), 10) || 0 : undefined;
   if (song && (song !== state.current || (shift ?? state.shift) !== state.shift)) openSong(song, shift);
 }
 // 공유받은 링크를 붙여넣거나 뒤로가기 등으로 주소가 바뀐 경우
 window.addEventListener("hashchange", readHash);
+
+/* ───────── 예배 콘티 ───────── */
+// 수정 비밀번호는 이 기기에 저장해 두고 요청마다 보낸다 (서버 data/password)
+const editPw = () => store.get("editPw", "");
+const curService = () => state.services.find((s) => s.id === state.service) ?? state.services[0];
+const songById = (id) => state.songs.find((s) => s.id === id);
+
+async function loadServices() {
+  try {
+    const r = await (await fetch("/api/setlists")).json();
+    state.services = r.services; state.editable = r.editable;
+  } catch { state.services = []; }
+  if (!state.services.some((s) => s.id === state.service)) state.service = state.services[0]?.id ?? "sunday";
+}
+
+function renderSetList() {
+  const ul = $("list");
+  const svc = curService();
+  if (!svc) { ul.innerHTML = `<li class="none">콘티를 불러오지 못했습니다.</li>`; return; }
+  let html = `<li><div class="services">${state.services.map((s) =>
+    `<button data-svc="${s.id}" class="${s.id === svc.id ? "on" : ""}">${esc(s.label)} <span>${s.items.length || ""}</span></button>`).join("")}</div></li>`;
+  const when = svc.updated ? new Date(svc.updated).toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" }) + " 수정" : "";
+  html += `<li class="set-head"><div><div class="name">${esc(svc.label)}</div><div class="meta">${svc.items.length}곡${when ? " · " + when : ""}</div></div>
+    ${state.editable ? `<button class="link" data-act="edit">${state.editing ? "완료" : "편집"}</button>` : ""}</li>`;
+  if (!svc.items.length) html += `<li class="none">아직 곡이 없습니다.${state.editable ? "<br>편집을 눌러 곡을 추가하세요." : ""}</li>`;
+  const n = svc.items.length;
+  svc.items.forEach((it, i) => {
+    const s = songById(it.song);
+    if (!s) { html += `<li class="song" data-i="${i}"><span class="ord">${i + 1}</span><div class="body"><div class="t">(없는 곡: ${esc(it.song)})</div></div>${state.editing ? `<div class="ops"><button data-act="del" data-i="${i}" title="빼기">✕</button></div>` : ""}</li>`; return; }
+    const active = state.set === i && state.current?.id === s.id;
+    const key = state.editing
+      ? `<select class="keysel" data-i="${i}" title="조">${keyChoices(s, it.shift).map(([sh, label]) => `<option value="${sh}"${sh === it.shift ? " selected" : ""}>${label}</option>`).join("")}</select>`
+      : `<span class="key${it.shift ? " changed" : ""}" title="${it.shift ? "원조 " + keyName(s) : "원조"}">${keyName(s, it.shift)}</span>`;
+    const ops = state.editing ? `<div class="ops">
+        <button data-act="up" data-i="${i}" title="위로"${i === 0 ? " disabled" : ""}>▲</button>
+        <button data-act="down" data-i="${i}" title="아래로"${i === n - 1 ? " disabled" : ""}>▼</button>
+        <button data-act="del" data-i="${i}" title="빼기">✕</button></div>` : "";
+    html += `<li class="song${active ? " active" : ""}" data-i="${i}"><span class="ord">${i + 1}</span>
+      <div class="body"><div class="t">${s.number ? s.number + "장 " : ""}${esc(s.title)}</div><div class="s">${esc(s.categoryLabel)}</div></div>${key}${ops}</li>`;
+  });
+  if (state.editing) {
+    const q = norm(state.q);
+    html += `<li class="add-title">곡 추가 — 위 검색창에서 제목·장 번호·초성으로 찾으세요</li>`;
+    addCandidates().forEach((s, k) => {
+      html += `<li class="song${k === state.cursor ? " cursor" : ""}" data-add="${esc(s.id)}">
+        ${s.category === "hymn" ? `<span class="num">${s.number ?? ""}</span>` : ""}
+        <div class="body"><div class="t">${highlight(s.title, q)}</div><div class="s">${esc(s.categoryLabel)}</div></div>
+        <span class="key">${keyName(s)}</span><button class="add" data-act="add">추가</button></li>`;
+    });
+  }
+  ul.innerHTML = html;
+  ul.querySelector(".cursor")?.scrollIntoView({ block: "nearest" });
+}
+
+/** 편집 중 검색 결과 (검색어가 있을 때만, 최대 30곡) */
+function addCandidates() {
+  const q = norm(state.q);
+  if (!q) return [];
+  return Object.keys(sorters).flatMap((c) => state.songs.filter((s) => s.category === c && matches(s, q)).sort(sorters[c])).slice(0, 30);
+}
+
+/** 조 선택지: 원조 기준 가까운 쪽(-5 ~ +6반음) 12개 */
+function keyChoices(song, cur = 0) {
+  const out = [];
+  for (let sh = -5; sh <= 6; sh++) {
+    // 이미 저장된 조가 다른 옥타브 쪽(예: -10 = 낮게)이면 그 값을 그대로 보여 준다
+    const v = mod12(sh) === mod12(cur) ? cur : sh;
+    out.push([v, keyName(song, v) + (v === 0 ? " (원조)" : v < -5 ? " (낮게)" : v > 6 ? " (높게)" : "")]);
+  }
+  return out;
+}
+
+function openSetItem(i) {
+  const it = curService().items[i];
+  const s = it && songById(it.song);
+  if (!s) return;
+  state.cat = "set";
+  openSong(s, it.shift, i);
+}
+
+function renderSetNav() {
+  const inSet = state.set !== null;
+  $("setNav").hidden = !inSet;
+  $("setKeyNote").hidden = true;
+  if (!inSet) return;
+  const svc = curService();
+  $("setPos").textContent = `${svc.label} ${state.set + 1}/${svc.items.length}`;
+  $("prevSong").disabled = state.set === 0;
+  $("nextSong").disabled = state.set >= svc.items.length - 1;
+}
+
+async function onSetListClick(e) {
+  const svcBtn = e.target.closest("[data-svc]");
+  if (svcBtn) {
+    state.service = svcBtn.dataset.svc; store.set("service", state.service); state.set = null; renderSetNav(); writeHash();
+    renderList(); return refreshServices();
+  }
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if (act === "edit") {
+    if (state.editing) { state.editing = false; state.q = $("q").value = ""; $("q").placeholder = "제목 · 장 번호 · 초성(ㅅㅅㅇㄱ)"; return renderList(); }
+    if (await ensurePassword()) { state.editing = true; $("q").placeholder = "추가할 곡 검색 (제목 · 장 번호 · 초성)"; $("q").focus(); }
+    return renderList();
+  }
+  const li = e.target.closest("li.song"); if (!li) return;
+  if (act === "add" || li.dataset.add) return addItem(songById(li.dataset.add));
+  const i = +li.dataset.i;
+  const items = [...curService().items];
+  if (act === "up" || act === "down") {
+    const j = act === "up" ? i - 1 : i + 1;
+    [items[i], items[j]] = [items[j], items[i]];
+    // 보고 있던 곡의 순서도 따라 바꾼다
+    if (state.set === i) state.set = j; else if (state.set === j) state.set = i;
+    return saveItems(items);
+  }
+  if (act === "del") {
+    if (!confirm(`"${songById(items[i].song)?.title ?? items[i].song}"을(를) 콘티에서 뺄까요?`)) return;
+    items.splice(i, 1);
+    if (state.set === i) state.set = null; else if (state.set > i) state.set--;
+    return saveItems(items);
+  }
+  if (e.target.closest("select")) return;
+  openSetItem(i);
+}
+
+async function ensurePassword() {
+  if (editPw() && (await checkPassword(editPw()))) return true;
+  const pw = prompt("콘티 수정 비밀번호를 입력하세요.");
+  if (!pw) return false;
+  if (await checkPassword(pw)) { store.set("editPw", pw); return true; }
+  alert("비밀번호가 틀렸습니다.");
+  return false;
+}
+async function checkPassword(pw) {
+  try { return (await fetch("/api/auth", { method: "POST", headers: { "X-Edit-Password": encodeURIComponent(pw) } })).ok; } catch { return false; }
+}
+
+function addItem(song) {
+  if (!song) return;
+  const items = [...curService().items, { song: song.id, shift: 0 }];
+  state.q = $("q").value = ""; state.cursor = -1;
+  saveItems(items);
+}
+
+/** 콘티 안 곡의 조를 바꾼다. 편집 중일 때만 콘티에 저장하고, 아니면 이번 보기에만 적용 */
+function setItemShift(i, shift) {
+  const svc = curService();
+  if (!svc.items[i]) return;
+  if (!state.editing || !editPw()) {
+    $("setKeyNote").hidden = svc.items[i].shift === shift;
+    $("setKeyNote").textContent = "콘티에는 저장 안 됨 (편집 중에만 저장)";
+    return;
+  }
+  if (svc.items[i].shift === shift) return;
+  const items = svc.items.map((it, k) => (k === i ? { ...it, shift } : it));
+  if (state.set === i && state.shift !== shift) { state.shift = shift; renderKeys(); renderScore(); }
+  saveItems(items);
+}
+
+// 저장은 순서대로 하나씩. 각 요청은 그 순간의 목록을 보내고, 앞 요청이 돌려준 rev를 이어 쓴다.
+// 하나라도 실패하면 남은 저장은 보내지 않고, 다 끝난 뒤 서버 내용으로 되돌린다
+let saving = Promise.resolve(), pendingSaves = 0, saveFailed = null;
+function saveItems(items) {
+  const svc = curService();
+  svc.items = items; // 화면 먼저 바꾸고 서버에 저장
+  renderList(); renderSetNav(); writeHash();
+  pendingSaves++;
+  saving = saving.then(async () => {
+    try {
+      if (saveFailed) return;
+      const r = await fetch(`/api/setlists/${svc.id}`, {
+        method: "PUT", headers: { "Content-Type": "application/json", "X-Edit-Password": encodeURIComponent(editPw()) },
+        body: JSON.stringify({ items, rev: svc.rev }),
+      });
+      const body = await r.json().catch(() => ({}));
+      if (r.ok) {
+        // 뒤에 저장이 더 남아 있으면 화면 목록(더 최신)은 두고 rev만 받는다
+        if (pendingSaves > 1) Object.assign(svc, { rev: body.setlist.rev, updated: body.setlist.updated });
+        else { Object.assign(svc, body.setlist); renderList(); }
+        return;
+      }
+      if (r.status === 403) { store.set("editPw", ""); state.editing = false; }
+      saveFailed = body.error || r.statusText;
+    } catch (e) {
+      saveFailed = e.message || String(e);
+    } finally {
+      if (--pendingSaves === 0 && saveFailed) {
+        const msg = saveFailed; saveFailed = null;
+        await loadServices(); // 다른 사람이 고친 최신 내용으로
+        state.set = null; renderSetNav(); renderList();
+        alert("저장하지 못했습니다: " + msg);
+      }
+    }
+  });
+}
+
+/** 다른 사람이 고친 콘티를 받아 온다 (예배 탭·예배를 고를 때). 저장 중이면 건너뜀 */
+async function refreshServices() {
+  if (pendingSaves) return;
+  await loadServices();
+  if (state.cat === "set") renderList();
+  renderSetNav();
+}
 
 /* ───────── 이벤트 ───────── */
 $("q").addEventListener("input", (e) => { state.q = e.target.value; state.cursor = -1; renderList(); });
@@ -701,6 +924,9 @@ $("q").addEventListener("keydown", (e) => {
     e.preventDefault();
     state.cursor = Math.max(0, Math.min(songs.length - 1, state.cursor + (e.key === "ArrowDown" ? 1 : -1)));
     renderList();
+  } else if (e.key === "Enter" && state.cat === "set") {
+    const s = state.editing && state.q.trim() ? addCandidates()[Math.max(0, state.cursor)] : null;
+    if (s) addItem(s);
   } else if (e.key === "Enter" && songs.length) {
     openSong(songs[Math.max(0, state.cursor)]);
     e.target.blur();
@@ -710,12 +936,22 @@ $("q").addEventListener("keydown", (e) => {
 });
 $("tabs").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
-  state.cat = b.dataset.cat; state.cursor = -1; store.set("cat", state.cat); renderList();
+  state.cat = b.dataset.cat; state.cursor = -1; store.set("cat", state.cat);
+  if (state.cat !== "set") { state.editing = false; $("q").placeholder = "제목 · 장 번호 · 초성(ㅅㅅㅇㄱ)"; }
+  renderList();
+  if (state.cat === "set") refreshServices();
 });
 $("list").addEventListener("click", (e) => {
+  if (state.cat === "set") return onSetListClick(e);
   const li = e.target.closest(".song"); if (!li) return;
   openSong(state.songs.find((s) => s.id === li.dataset.id));
 });
+$("list").addEventListener("change", (e) => {
+  const sel = e.target.closest("select.keysel"); if (!sel) return;
+  setItemShift(+sel.dataset.i, +sel.value);
+});
+$("prevSong").onclick = () => state.set !== null && state.set > 0 && openSetItem(state.set - 1);
+$("nextSong").onclick = () => state.set !== null && state.set < curService().items.length - 1 && openSetItem(state.set + 1);
 $("keys").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
   const delta = mod12(+b.dataset.pc - pcOf(state.current.fifths));
@@ -759,11 +995,14 @@ document.addEventListener("keydown", (e) => {
   if (!state.current) return;
   if (e.key === "ArrowRight") setShift(state.shift + 1);
   if (e.key === "ArrowLeft") setShift(state.shift - 1);
+  if (e.key === "[") $("prevSong").click();
+  if (e.key === "]") $("nextSong").click();
 });
 
 /* ───────── 시작 ───────── */
 (async function init() {
   state.cat = store.get("cat", "all");
+  state.service = store.get("service", "sunday");
   setZoom(store.get("zoom", 1));
   setView(store.get("view", "score"), { render: false });
   toolkit(); // 미리 로드
@@ -773,6 +1012,7 @@ document.addEventListener("keydown", (e) => {
     $("list").innerHTML = `<li class="none">곡 목록을 불러오지 못했습니다. 서버(uv run server.py)가 켜져 있는지 확인하세요.</li>`;
     return;
   }
+  await loadServices();
   renderList();
   readHash();
 })();

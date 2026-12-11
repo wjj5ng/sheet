@@ -110,6 +110,30 @@ mark { background: #fbe7a1; color: inherit; border-radius: 2px; }
 .spinner { width: 18px; height: 18px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* ── 예배 콘티 ── */
+.tabs { gap: 2px; }
+.tabs button { padding-inline: 0; white-space: nowrap; font-size: 13px; }
+.tabs button span { font-size: 10px; }
+.services { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 16px 6px; }
+.services button { padding: 5px 10px; border-radius: 14px; border: 1px solid var(--line); font-size: 12px; color: var(--dim); }
+.services button.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.set-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px 4px; }
+.set-head .name { font-weight: 600; }
+.set-head .meta { font-size: 11px; color: var(--dim); }
+.set-head .link { text-decoration: none; }
+.list .song .ord { min-width: 18px; color: var(--dim); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.list .song .ops { display: flex; gap: 2px; }
+.list .song .ops button { width: 26px; height: 26px; border-radius: 5px; border: 1px solid var(--line); background: #fff; color: var(--dim); font-size: 12px; }
+.list .song .ops button:hover { border-color: var(--accent); color: var(--accent); }
+.list .song .ops button:disabled { opacity: .35; cursor: default; }
+.list .song select.keysel { font: inherit; font-size: 12px; border: 1px solid var(--accent); color: var(--accent); border-radius: 5px; padding: 1px 2px; background: #fff; }
+.list .add-title { padding: 14px 16px 4px; font-size: 11px; font-weight: 600; color: var(--dim); }
+.list .song .add { padding: 3px 9px; border-radius: 5px; border: 1px solid var(--accent); color: var(--accent); font-size: 12px; background: #fff; white-space: nowrap; }
+.set-nav { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
+.set-nav[hidden], .set-key[hidden] { display: none; }
+.set-nav span { min-width: 74px; text-align: center; }
+.set-key { font-size: 12px; color: var(--dim); }
+
 /* ── 모바일: 목록 ↔ 악보 전환 ── */
 @media (max-width: 760px) {
   .app { grid-template-columns: 1fr; }

@@ -14,6 +14,7 @@ hymn/, ccm/, choir/ 폴더를 요청마다 스캔하므로 악보를 넣기만 �
 """
 
 import argparse
+import hmac
 import json
 import os
 import re
@@ -34,6 +35,9 @@ ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 CACHE = ROOT / ".cache"
 CATEGORIES = {"hymn": "찬송가", "ccm": "CCM", "choir": "성가대"}
+# 예배별 콘티(찬양 순서). 서버의 data/ 폴더에 저장하고 배포(rsync)로 덮어쓰지 않는다
+DATA = Path(os.environ.get("SHEET_DATA") or ROOT / "data")
+SERVICES = {"sunday": "주일예배", "sunday-pm": "주일오후예배", "wednesday": "수요예배", "friday": "금요기도회"}
 XML_EXT = {".musicxml", ".xml"}
 SRC_EXT = XML_EXT | {".mscz"}
 
@@ -193,6 +197,65 @@ def scan() -> list[dict]:
     return songs
 
 
+# ───────── 예배 콘티 ─────────
+#   data/setlists.json  {"sunday": {"items": [{"song": "ccm/생수의강", "shift": -2}, …], "rev": 3, "updated": "…"}, …}
+#   data/password       콘티 수정 비밀번호 (한 줄). 없으면 보기만 되고 수정은 막힌다. 환경변수 SHEET_PASSWORD도 가능
+
+_setlist_lock = threading.Lock()
+
+
+def edit_password() -> str:
+    if pw := os.environ.get("SHEET_PASSWORD"):
+        return pw
+    f = DATA / "password"
+    return f.read_text("utf-8").strip() if f.is_file() else ""
+
+
+def load_setlists() -> dict:
+    f = DATA / "setlists.json"
+    try:
+        saved = json.loads(f.read_text("utf-8")) if f.is_file() else {}
+    except json.JSONDecodeError:
+        saved = {}
+    return {sid: {"id": sid, "label": label, "items": saved.get(sid, {}).get("items", []),
+                  "rev": saved.get(sid, {}).get("rev", 0), "updated": saved.get(sid, {}).get("updated", "")}
+            for sid, label in SERVICES.items()}
+
+
+def save_setlist(sid: str, items: list, rev: int) -> tuple[int, dict]:
+    """rev가 서버 것과 다르면(그 사이 다른 사람이 고침) 409와 최신 내용을 돌려준다."""
+    from datetime import datetime, timezone
+    with _setlist_lock:
+        all_ = load_setlists()
+        cur = all_[sid]
+        if rev != cur["rev"]:
+            return 409, cur
+        cur.update(items=items, rev=cur["rev"] + 1, updated=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        DATA.mkdir(parents=True, exist_ok=True)
+        tmp = DATA / "setlists.json.tmp"
+        body = {k: {"items": v["items"], "rev": v["rev"], "updated": v["updated"]} for k, v in all_.items()}
+        tmp.write_text(json.dumps(body, ensure_ascii=False, indent=1), "utf-8")
+        tmp.replace(DATA / "setlists.json")
+        return 200, cur
+
+
+def clean_items(raw) -> list | None:
+    if not isinstance(raw, list) or len(raw) > 50:
+        return None
+    # 곡 id(폴더 이름)는 나중에 바뀌거나 지워질 수 있으므로 지금 있는지는 확인하지 않는다 (화면에 "없는 곡"으로 표시)
+    out = []
+    for it in raw:
+        if not isinstance(it, dict):
+            return None
+        song, shift = nfc(str(it.get("song", ""))), it.get("shift", 0)
+        if not re.fullmatch(r"(%s)/[^/]{1,200}" % "|".join(CATEGORIES), song):
+            return None
+        if not isinstance(shift, int) or isinstance(shift, bool) or not -11 <= shift <= 11:
+            return None
+        out.append({"song": song, "shift": shift})
+    return out
+
+
 # ───────── HTTP ─────────
 
 class Handler(SimpleHTTPRequestHandler):
@@ -207,8 +270,63 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def end_headers(self):
+        # 정적 파일(index.html·app.js·style.css)은 매번 새로 확인 → 배포 후 옛 html과 새 js가 섞이지 않게
+        if not any(line.lower().startswith(b"cache-control:") for line in getattr(self, "_headers_buffer", [])):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+    def send_json(self, obj, status: int = 200):
+        data = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def authorized(self) -> bool:
+        pw = edit_password()
+        given = unquote(self.headers.get("X-Edit-Password", ""))  # 한글 비밀번호는 URL 인코딩해서 보낸다
+        return bool(pw) and hmac.compare_digest(given.encode(), pw.encode())
+
+    def read_json(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 100_000:
+            return None
+        try:
+            return json.loads(self.rfile.read(n) or b"null")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return None
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        if path == "/api/auth":  # 비밀번호 확인만
+            if not edit_password():
+                return self.send_json({"error": "서버에 콘티 수정 비밀번호가 설정돼 있지 않습니다."}, 503)
+            return self.send_json({"ok": True}) if self.authorized() else self.send_json({"error": "비밀번호가 틀렸습니다."}, 403)
+        self.send_error(404)
+
+    def do_PUT(self):
+        path = urlparse(self.path).path
+        if not path.startswith("/api/setlists/") or (sid := path.rsplit("/", 1)[1]) not in SERVICES:
+            return self.send_error(404)
+        if not self.authorized():
+            return self.send_json({"error": "비밀번호가 필요합니다."}, 403)
+        body = self.read_json()
+        items = clean_items(body.get("items")) if isinstance(body, dict) else None
+        rev = body.get("rev") if isinstance(body, dict) else None
+        if items is None or not isinstance(rev, int):
+            return self.send_json({"error": "잘못된 요청입니다."}, 400)
+        status, cur = save_setlist(sid, items, rev)
+        if status == 409:
+            return self.send_json({"error": "그 사이 다른 사람이 이 콘티를 고쳤습니다.", "setlist": cur}, 409)
+        return self.send_json({"setlist": cur})
+
     def do_GET(self):
         path = urlparse(self.path).path
+        if path == "/api/setlists":
+            return self.send_json({"services": list(load_setlists().values()), "editable": bool(edit_password())})
         if path == "/api/songs":
             body = json.dumps(scan(), ensure_ascii=False).encode()
             return self.send_bytes(body, "application/json; charset=utf-8", "no-store")

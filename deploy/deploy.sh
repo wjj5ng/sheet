@@ -28,7 +28,7 @@ fi
 
 echo "[1/3] 파일 복사 → $HOST:~/$DIR"
 rsync -az --delete \
-  --exclude '.DS_Store' --exclude '.mscbackup' --exclude '__pycache__' --exclude '.git' \
+  --exclude '.DS_Store' --exclude '.mscbackup' --exclude '__pycache__' --exclude '.git' --exclude 'data' \
   server.py README.md web hymn ccm choir .cache deploy "$HOST:$DIR/"
 
 echo "[2/3] 컨테이너 재시작"
