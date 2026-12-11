@@ -36,7 +36,7 @@ def collect(targets: list[str]) -> list[Path]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="mscz → .cache/*.musicxml 변환")
-    ap.add_argument("targets", nargs="*", help="변환할 .mscz 파일이나 폴더 (생략하면 hymn/, ccm/ 전체)")
+    ap.add_argument("targets", nargs="*", help="변환할 .mscz 파일이나 폴더 (생략하면 hymn/, ccm/, choir/ 전체)")
     ap.add_argument("--force", action="store_true", help="최신이어도 다시 변환")
     args = ap.parse_args()
 

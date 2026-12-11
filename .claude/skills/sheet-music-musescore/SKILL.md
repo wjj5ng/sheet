@@ -17,6 +17,7 @@ description: 악보 이미지(JPG/PNG)나 PDF를 보고 단선율+코드+가사 
 | `originals/` | 원본 악보 이미지·PDF (git 제외, 서버에도 안 올라감) |
 | `ccm/<곡>/` | 결과물: `<곡>.mscz`, `<곡>.musicxml`, `build.py`, (`style.mss`) — 서버가 이 폴더를 스캔해 목록에 표시 |
 | `hymn/` | 찬송가 `.mscz` (이 스킬로 만들지 않음) |
+| `choir/<곡>/` | 성가대 곡 (구조는 `ccm/<곡>/`과 같음, 웹 "성가대" 탭) |
 
 - `ccm/<곡>/`에 넣으면 로컬 서버(`uv run server.py`) 새로고침 시 바로 목록에 나타난다 (`.mscz` 우선).
 - 서버(church) 반영은 `uv run convert.py`(.mscz → .cache MusicXML) 후 `./deploy/deploy.sh`. 사용자가 요청할 때만 한다.

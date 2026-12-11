@@ -147,11 +147,12 @@ function matches(song, q) {
 const sorters = {
   hymn: (a, b) => (a.number ?? 1e9) - (b.number ?? 1e9) || a.title.localeCompare(b.title, "ko"),
   ccm: (a, b) => a.title.localeCompare(b.title, "ko"),
+  choir: (a, b) => a.title.localeCompare(b.title, "ko"),
 };
 
 function visibleSongs() {
   const q = norm(state.q);
-  return ["hymn", "ccm"]
+  return Object.keys(sorters)
     .filter((c) => state.cat === "all" || state.cat === c)
     .flatMap((c) => state.songs.filter((s) => s.category === c && matches(s, q)).sort(sorters[c]));
 }

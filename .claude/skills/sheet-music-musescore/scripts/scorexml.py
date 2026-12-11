@@ -14,7 +14,10 @@
         pickup (못갖춘마디 — 길이 검사 생략, 마디 번호 0),
         short (끝 마디가 못갖춘마디를 보충해 짧을 때 — 길이 검사만 생략, 번호 유지),
         time=(2, 4) (이 마디부터 박자 변경 — 되돌릴 때도 다음 마디에 time=(4, 4)),
-        key=2 (이 마디부터 조 변경, 조표 #개수·♭은 음수)
+        key=2 (이 마디부터 조 변경, 조표 #개수·♭은 음수),
+        rehearsal="Intro" (구간 표시 상자), tempo=100 (빠르기 표시)
+  화음(겹친 음): 피치를 "+"로 연결 — "B4+D5+G5 2" (가사·붙임줄·이음줄은 첫 음에만)
+  괄호 번호 여러 개: ending=("1, 2", "start") → "1.2."
 코드 품질: KINDS 키 + TEXT_KINDS 키(원본 표기 그대로: D2, Esus)
 코드 위치가 음표 시작점이 아니면(예: 온음표 위 2·3·4박 코드) 그 음표에 offset으로 붙임
 """
@@ -28,10 +31,12 @@ FLAGS = {"~", "(", ")"}
 KINDS = {"": "major", "m": "minor", "m7": "minor-seventh", "7": "dominant",
          "maj7": "major-seventh", "6": "major-sixth", "m6": "minor-sixth",
          "sus4": "suspended-fourth", "dim": "diminished", "aug": "augmented", "9": "dominant-ninth",
-         "m9": "minor-ninth", "maj9": "major-ninth"}
+         "m9": "minor-ninth", "maj9": "major-ninth", "11": "dominant-11th", "m11": "minor-11th",
+         "dim7": "diminished-seventh", "m7b5": "half-diminished"}
 TEXT_KINDS = {"add9": "other", "2": "other", "sus": "suspended-fourth", "M7": "major-seventh",
               "(sus4)": "suspended-fourth", "7(sus4)": "other", "7(#11)": "other",
-              "o7": "diminished-seventh"}  # 표시 글자를 원본대로 강제
+              "o7": "diminished-seventh", "m7(b5)": "half-diminished", "7(b9)": "other",
+              "(b9)": "other"}  # 표시 글자를 원본대로 강제
 
 
 def key_alters(fifths):
@@ -82,7 +87,8 @@ def note_xml(tok, tie_stop, alters, tup):
     if pitch == "r":
         x += "<rest/>"
     else:
-        step, acc, octave = pitch[0], pitch[1:-1], pitch[-1]
+        first = pitch.split("+")[0]
+        step, acc, octave = first[0], first[1:-1], first[-1]
         alter = {"#": 1, "b": -1, "n": 0}[acc] if acc else alters.get(step, 0)
         x += (f"<pitch><step>{step}</step>" + (f"<alter>{alter}</alter>" if alter else "")
               + f"<octave>{octave}</octave></pitch>")
@@ -109,6 +115,15 @@ def note_xml(tok, tie_stop, alters, tup):
     for n, text in enumerate(lyric.split("/"), 1):
         if text:
             x += f'<lyric number="{n}"><syllabic>single</syllabic><text>{escape(text)}</text></lyric>'
+    for extra in pitch.split("+")[1:]:  # 화음: "B4+D5+G5" — 첫 음 뒤에 <chord/> 음 추가 (가사·붙임줄은 첫 음만)
+        step, acc, octave = extra[0], extra[1:-1], extra[-1]
+        alter = {"#": 1, "b": -1, "n": 0}[acc] if acc else alters.get(step, 0)
+        x += ("</note><note><chord/><pitch><step>" + step + "</step>" + (f"<alter>{alter}</alter>" if alter else "")
+              + f"<octave>{octave}</octave></pitch><duration>{dur}</duration><type>{typ}</type>" + "<dot/>" * dots)
+        if acc == "n":
+            x += "<accidental>natural</accidental>"
+        if triplet:
+            x += "<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>"
     return x + "</note>", "~" in flags, dur
 
 
@@ -162,7 +177,9 @@ def build(title, composer, fifths, measures, beats=4, beat_type=4, subtitle=None
             m += '<barline location="left">'
             m += '<bar-style>heavy-light</bar-style><repeat direction="forward"/>' if o.get("repeat_start") else ""
             if o.get("ending"):
-                m += f'<ending number="{o["ending"][0]}" type="start">{o["ending"][0]}.</ending>'
+                num = o["ending"][0]  # 정수 또는 "1, 2" (여러 번호 괄호 → "1.2.")
+                label = "".join(f"{n.strip()}." for n in str(num).split(","))
+                m += f'<ending number="{num}" type="start">{label}</ending>'
             m += "</barline>"
         if o.get("segno"):
             m += ('<direction placement="above"><direction-type><segno/></direction-type>'
@@ -170,6 +187,12 @@ def build(title, composer, fifths, measures, beats=4, beat_type=4, subtitle=None
         if o.get("coda"):
             m += ('<direction placement="above"><direction-type><coda/></direction-type>'
                   '<sound coda="coda"/></direction>')
+        if o.get("rehearsal"):  # 구간 표시(Intro, Verse 등) — 네모 상자 글씨
+            m += (f'<direction placement="above"><direction-type><rehearsal enclosure="rectangle">'
+                  f'{escape(o["rehearsal"])}</rehearsal></direction-type></direction>')
+        if o.get("tempo"):  # 빠르기: tempo=100 (4분음표 기준)
+            m += (f'<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>'
+                  f'<per-minute>{o["tempo"]}</per-minute></metronome></direction-type><sound tempo="{o["tempo"]}"/></direction>')
         if o.get("text"):
             m += (f'<direction placement="above"><direction-type><words>{escape(o["text"])}</words>'
                   '</direction-type></direction>')

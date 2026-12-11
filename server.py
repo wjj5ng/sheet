@@ -6,7 +6,7 @@
   uv run server.py            # http://localhost:8000
   uv run server.py --port 9000
 
-hymn/, ccm/ 폴더를 요청마다 스캔하므로 악보를 넣기만 하면 바로 목록에 나타난다.
+hymn/, ccm/, choir/ 폴더를 요청마다 스캔하므로 악보를 넣기만 하면 바로 목록에 나타난다.
   <분류>/<아무이름>.mscz | .musicxml               (파일을 바로 넣기)
   <분류>/<곡폴더>/<아무이름>.musicxml | .mscz      (곡 폴더 안의 첫 파일 사용, .mscz 우선)
 .mscz(MuseScore)는 MuseScore 4 CLI로 MusicXML로 변환해 .cache/에 보관한다.
@@ -33,7 +33,7 @@ from urllib.parse import quote, unquote, urlparse
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 CACHE = ROOT / ".cache"
-CATEGORIES = {"hymn": "찬송가", "ccm": "CCM"}
+CATEGORIES = {"hymn": "찬송가", "ccm": "CCM", "choir": "성가대"}
 XML_EXT = {".musicxml", ".xml"}
 SRC_EXT = XML_EXT | {".mscz"}
 

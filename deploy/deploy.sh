@@ -20,7 +20,7 @@ stale=0
 while IFS= read -r -d '' src; do
   out=".cache/${src%.mscz}.musicxml"
   if [[ ! -f "$out" || "$out" -ot "$src" ]]; then echo "[경고] 변환 안 됨: $src"; stale=1; fi
-done < <(find hymn ccm -name '*.mscz' -not -path '*/.mscbackup/*' -print0)
+done < <(find hymn ccm choir -name '*.mscz' -not -path '*/.mscbackup/*' -print0)
 if (( stale )); then
   echo "로컬에서 'uv run convert.py'로 변환한 뒤 다시 실행하세요. (그대로 진행하려면 FORCE=1)"
   [[ "${FORCE:-0}" == 1 ]] || exit 1
@@ -29,7 +29,7 @@ fi
 echo "[1/3] 파일 복사 → $HOST:~/$DIR"
 rsync -az --delete \
   --exclude '.DS_Store' --exclude '.mscbackup' --exclude '__pycache__' --exclude '.git' \
-  server.py README.md web hymn ccm .cache deploy "$HOST:$DIR/"
+  server.py README.md web hymn ccm choir .cache deploy "$HOST:$DIR/"
 
 echo "[2/3] 컨테이너 재시작"
 ssh "$HOST" bash -s -- "$DIR" "$PORT" <<'EOF'
