@@ -291,8 +291,11 @@ class Handler(SimpleHTTPRequestHandler):
         return bool(pw) and hmac.compare_digest(given.encode(), pw.encode())
 
     def read_json(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > 100_000:
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None
+        if n < 0 or n > 100_000:  # 음수면 read(-1)이 연결이 끊길 때까지 기다린다
             return None
         try:
             return json.loads(self.rfile.read(n) or b"null")

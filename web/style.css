@@ -121,6 +121,7 @@ mark { background: #fbe7a1; color: inherit; border-radius: 2px; }
 .set-head .name { font-weight: 600; }
 .set-head .meta { font-size: 11px; color: var(--dim); }
 .set-head .link { text-decoration: none; }
+.set-acts { display: flex; gap: 12px; }
 .list .song .ord { min-width: 18px; color: var(--dim); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
 .list .song .ops { display: flex; gap: 2px; }
 .list .song .ops button { width: 26px; height: 26px; border-radius: 5px; border: 1px solid var(--line); background: #fff; color: var(--dim); font-size: 12px; }

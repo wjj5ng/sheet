@@ -392,15 +392,13 @@ function pickLyricTop(draw, width) {
 
 let lastSvgs = [];
 let lastPage = { pageWidth: 2100, pageHeight: 2970 }; // 0.1mm
-async function renderScore() {
-  const song = state.current;
-  if (!song) return;
-  const id = ++state.renderId;
-  setBusy("악보 그리는 중…");
-  try {
-    const [tk, xml] = await Promise.all([toolkit(), loadXml(song)]);
-    if (id !== state.renderId) return;
-    const page = pageLayout(xml);
+/**
+ * 곡 하나를 배치해 페이지별 SVG로 그린다. view: "score"(원본 줄·페이지) | "large"(크게)
+ * 화면 보기(renderScore)와 콘티 PDF(exportSetPdf)가 같이 쓴다
+ */
+async function layoutSong(song, shift, view) {
+  const [tk, xml] = await Promise.all([toolkit(), loadXml(song)]);
+  const page = pageLayout(xml);
     const wantSystems = systemCount(xml, page);
     // 성가대 곡·보표 4개 이상 총보: MuseScore처럼 빈 보표도 그대로 두고(줄마다 보표 구성이 같게)
     // 줄 사이를 페이지 높이에 맞춰 벌린다. 단선율·찬송가(2~3보표)는 지금처럼 촘촘하게
@@ -427,10 +425,10 @@ async function renderScore() {
         font: "Leland", // MuseScore 4 기본 악보 글꼴
         breaks, adjustPageHeight,
         header: "auto", footer: "none",
-        transpose: transposeOpt(song, state.shift),
+        transpose: transposeOpt(song, shift),
         svgViewBox: true,
       });
-      tk.loadData(fixChordKinds(fixVerseLabels(respellKeyChanges(xml, song, state.shift))));
+      tk.loadData(fixChordKinds(fixVerseLabels(respellKeyChanges(xml, song, shift))));
       const svgs = [];
       // 페이지 폭이 좁으면 제목도 그만큼 작게 (작곡자 이름과 겹치지 않도록)
       const titleSize = TITLE_SIZE * Math.min(1, layout.pageWidth / page.options.pageWidth);
@@ -443,7 +441,7 @@ async function renderScore() {
       return !m || +m[1] <= page.options.pageHeight * 0.4 + 1;
     });
     let svgs, layoutUsed = page.options;
-    if (state.view === "large") {
+    if (view === "large") {
       // 크게 보기: 줄·페이지를 Verovio가 자동 배치하고 여백을 줄인다.
       // 화면이 좁으면(휴대폰) 페이지 폭도 그만큼 좁혀서, 한 줄에 마디를 적게 넣고 음표·글자가 화면에서 크게 보이게 한다
       const view = viewWidth();
@@ -559,6 +557,16 @@ async function renderScore() {
         }
       }
     }
+  return { svgs, layout: layoutUsed };
+}
+
+async function renderScore() {
+  const song = state.current;
+  if (!song) return;
+  const id = ++state.renderId;
+  setBusy("악보 그리는 중…");
+  try {
+    const { svgs, layout: layoutUsed } = await layoutSong(song, state.shift, state.view);
     if (id !== state.renderId) return;
     lastSvgs = svgs;
     lastPage = layoutUsed;
@@ -610,10 +618,10 @@ function openSong(song, shift, setIndex = null) {
 
 /* ───────── 내보내기 ───────── */
 // 300dpi 픽셀 크기 (용지 크기는 악보 파일 기준, 0.1mm → inch)
-const pxSize = () => ({ w: Math.round((lastPage.pageWidth / 254) * 300), h: Math.round((lastPage.pageHeight / 254) * 300) });
+const pxSize = (layout = lastPage) => ({ w: Math.round((layout.pageWidth / 254) * 300), h: Math.round((layout.pageHeight / 254) * 300) });
 
-function svgToCanvas(svg) {
-  const { w: DPI_W, h: DPI_H } = pxSize();
+function svgToCanvas(svg, layout = lastPage) {
+  const { w: DPI_W, h: DPI_H } = pxSize(layout);
   return new Promise((resolve, reject) => {
     // 고해상도로 래스터화되도록 크기를 명시
     const sized = svg.replace(/<svg([^>]*?)\swidth="[^"]*"/, "<svg$1").replace(/<svg([^>]*?)\sheight="[^"]*"/, "<svg$1")
@@ -736,7 +744,8 @@ function renderSetList() {
     `<button data-svc="${s.id}" class="${s.id === svc.id ? "on" : ""}">${esc(s.label)} <span>${s.items.length || ""}</span></button>`).join("")}</div></li>`;
   const when = svc.updated ? new Date(svc.updated).toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" }) + " 수정" : "";
   html += `<li class="set-head"><div><div class="name">${esc(svc.label)}</div><div class="meta">${svc.items.length}곡${when ? " · " + when : ""}</div></div>
-    ${state.editable ? `<button class="link" data-act="edit">${state.editing ? "완료" : "편집"}</button>` : ""}</li>`;
+    <div class="set-acts">${svc.items.length ? `<button class="link" data-act="pdf" title="콘티 전체를 저장된 조로 PDF 하나에">PDF</button>` : ""}
+    ${state.editable ? `<button class="link" data-act="edit">${state.editing ? "완료" : "편집"}</button>` : ""}</div></li>`;
   if (!svc.items.length) html += `<li class="none">아직 곡이 없습니다.${state.editable ? "<br>편집을 눌러 곡을 추가하세요." : ""}</li>`;
   const n = svc.items.length;
   svc.items.forEach((it, i) => {
@@ -811,6 +820,7 @@ async function onSetListClick(e) {
     renderList(); return refreshServices();
   }
   const act = e.target.closest("[data-act]")?.dataset.act;
+  if (act === "pdf") return exportSetPdf();
   if (act === "edit") {
     if (state.editing) { state.editing = false; state.q = $("q").value = ""; $("q").placeholder = "제목 · 장 번호 · 초성(ㅅㅅㅇㄱ)"; return renderList(); }
     if (await ensurePassword()) { state.editing = true; $("q").placeholder = "추가할 곡 검색 (제목 · 장 번호 · 초성)"; $("q").focus(); }
@@ -906,6 +916,44 @@ function saveItems(items) {
       }
     }
   });
+}
+
+/**
+ * 콘티 전체를 PDF 하나로: 곡마다 콘티에 저장된 조로, 원본 보기(MuseScore 줄·페이지)로 그려 순서대로 붙인다.
+ * 곡마다 용지 크기가 다르면 그 크기 그대로 페이지를 만든다
+ */
+let exportingSet = false;
+async function exportSetPdf() {
+  if (exportingSet) return;
+  const svc = curService();
+  const items = svc.items.filter((it) => songById(it.song));
+  if (!items.length) return;
+  exportingSet = true;
+  try {
+    let pdf = null;
+    for (const [k, it] of items.entries()) {
+      const song = songById(it.song);
+      setBusy(`PDF 만드는 중… (${k + 1}/${items.length}) ${song.title}`);
+      const { svgs, layout } = await layoutSong(song, it.shift, "score");
+      const pw = layout.pageWidth / 10, ph = layout.pageHeight / 10; // mm
+      const orient = pw > ph ? "landscape" : "portrait";
+      for (const svg of svgs) {
+        const c = await svgToCanvas(svg, layout);
+        if (!pdf) pdf = new window.jspdf.jsPDF({ unit: "mm", format: [pw, ph], orientation: orient });
+        else pdf.addPage([pw, ph], orient);
+        pdf.addImage(c, "PNG", 0, 0, pw, ph, undefined, "FAST");
+      }
+    }
+    const day = new Date().toLocaleDateString("sv-SE"); // YYYY-MM-DD
+    pdf.setProperties({ title: `${svc.label} 콘티 ${day}` });
+    download(pdf.output("blob"), `${svc.label}_${day}.pdf`);
+  } catch (e) {
+    console.error(e);
+    alert("PDF를 만들지 못했습니다: " + (e.message || e));
+  } finally {
+    exportingSet = false;
+    setBusy("");
+  }
 }
 
 /** 다른 사람이 고친 콘티를 받아 온다 (예배 탭·예배를 고를 때). 저장 중이면 건너뜀 */
