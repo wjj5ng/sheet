@@ -378,6 +378,11 @@ async function renderScore() {
     if (id !== state.renderId) return;
     const page = pageLayout(xml);
     const wantSystems = systemCount(xml, page);
+    // 성가대 곡·보표 4개 이상 총보: MuseScore처럼 빈 보표도 그대로 두고(줄마다 보표 구성이 같게)
+    // 줄 사이를 페이지 높이에 맞춰 벌린다. 단선율·찬송가(2~3보표)는 지금처럼 촘촘하게
+    const staves = [...xml.matchAll(/<part\s+id=[\s\S]*?<\/part>/g)]
+      .reduce((n, m) => n + +(m[0].match(/<staves>\s*(\d+)/)?.[1] ?? 1), 0);
+    const multi = song.category === "choir" || staves >= 4;
     const render = ({ breaks, adjustPageHeight = false, spacingLinear = 0.25, spacingNonLinear = 0.6, spacingStaff = 6,
       spacingSystem = 8, lyricSize = 5, lyricTopMinMargin = LYRIC_TOPS[0], layout = page.options }) => {
       tk.setOptions({
@@ -385,7 +390,8 @@ async function renderScore() {
         scale: 40, lyricSize, lyricTopMinMargin, spacingLinear, spacingNonLinear, spacingStaff, spacingSystem,
         minLastJustification: 0.3, // MuseScore 기본값: 마지막 줄이 30% 이상 차면 끝까지 늘림
         // 줄(시스템) 사이는 일정한 간격으로 두고, 페이지 아래를 채우려고 벌리지 않는다 (벌리면 줄 사이가 너무 멀어 보임)
-        justifyVertically: false,
+        justifyVertically: multi,
+        condense: multi ? "none" : "auto", systemDivider: "none",
         font: "Leland", // MuseScore 4 기본 악보 글꼴
         breaks, adjustPageHeight,
         header: "auto", footer: "none",
