@@ -383,14 +383,22 @@ async function renderScore() {
     const staves = [...xml.matchAll(/<part\s+id=[\s\S]*?<\/part>/g)]
       .reduce((n, m) => n + +(m[0].match(/<staves>\s*(\d+)/)?.[1] ?? 1), 0);
     const multi = song.category === "choir" || staves >= 4;
+    // MuseScore 가사 크기(pt, 오선 크기에 비례: 1.764mm 기준) → Verovio lyricSize(MEI 단위 = 오선 한 칸의 절반)
+    //   글자 mm = pt × 0.3528 × (칸/1.764) → ÷ (칸/2) = pt × 0.4
+    const filePt = +(xml.match(/<lyric-font[^>]*font-size="([\d.]+)"/)?.[1] ?? 0);
+    const fileLyricSize = filePt ? Math.round(filePt * 0.4 * 10) / 10 : 5;
     const render = ({ breaks, adjustPageHeight = false, spacingLinear = 0.25, spacingNonLinear = 0.6, spacingStaff = 6,
-      spacingSystem = 8, lyricSize = 5, lyricTopMinMargin = LYRIC_TOPS[0], layout = page.options }) => {
+      spacingSystem = 8, lyricSize = multi ? fileLyricSize : 5, lyricTopMinMargin = LYRIC_TOPS[0], layout = page.options,
+      justify = multi, groupSpacing = null }) => {
       tk.setOptions({
         ...layout,
         scale: 40, lyricSize, lyricTopMinMargin, spacingLinear, spacingNonLinear, spacingStaff, spacingSystem,
         minLastJustification: 0.3, // MuseScore 기본값: 마지막 줄이 30% 이상 차면 끝까지 늘림
         // 줄(시스템) 사이는 일정한 간격으로 두고, 페이지 아래를 채우려고 벌리지 않는다 (벌리면 줄 사이가 너무 멀어 보임)
-        justifyVertically: multi,
+        justifyVertically: justify, justificationMaxVertical: 1, // 남는 공간이 많아도(기본 30%까지만) 페이지 끝까지 채움
+        // 괄호·중괄호로 묶인 보표(합창 S/A–T/B, 피아노) 안의 간격도 보표 간격과 같게
+        ...(groupSpacing != null ? { spacingBraceGroup: groupSpacing, spacingBracketGroup: groupSpacing } : {}),
+        // 총보: 남는 세로 공간은 보표 사이·줄 사이에 같은 몫으로 나눠 넣는다(Verovio 기본 가중치) → 같은 간격끼리는 계속 같게
         condense: multi ? "none" : "auto", systemDivider: "none",
         font: "Leland", // MuseScore 4 기본 악보 글꼴
         breaks, adjustPageHeight,
@@ -435,6 +443,17 @@ async function renderScore() {
         if (n === 0) break;
       }
       svgs = best.s;
+    } else if (multi && wantSystems) {
+      // 성가대 총보: MuseScore 줄·페이지 나눔 그대로. 보표·줄 간격은 MuseScore가 MusicXML에 적어 둔 값(staff-distance 등)을
+      // Verovio가 그대로 쓰므로 빈 보표가 있어도 간격이 일정하다. 남는 공간은 justifyVertically로 나눠 페이지를 채운다.
+      // 그대로 안 들어가는 페이지가 있을 때만 간격을 좁힌다
+      const lyricTopMinMargin = pickLyricTop((lt) => render({ breaks: "encoded", lyricTopMinMargin: lt, justify: false }), viewWidth()).lt;
+      const tries = [{}, { spacingSystem: 4, spacingStaff: 4 }, { spacingSystem: 2, spacingStaff: 2, groupSpacing: 2 }];
+      const ok = tries.find((t) => {
+        const s = render({ ...t, lyricTopMinMargin, breaks: "encoded", adjustPageHeight: true, justify: false });
+        return countSystems(s) === wantSystems && fits(s);
+      });
+      svgs = ok ? render({ ...ok, lyricTopMinMargin, breaks: "encoded" }) : render({ ...tries.at(-1), lyricTopMinMargin, breaks: "line" });
     } else if (!wantSystems) {
       // 줄 나눔 정보 없는 파일: 전부 자동 배치
       svgs = pickLyricTop((lt) => render({ breaks: "auto", lyricTopMinMargin: lt }), viewWidth()).svgs;
