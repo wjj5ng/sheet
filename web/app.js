@@ -378,6 +378,9 @@ function overflowsRight(svgs, width) {
  */
 const LYRIC_TOPS = [3, 4, 5, 6, 8];
 // '원본' 보기에서 줄 안 간격 배분 후보 (Verovio 기본 0.6 → 짧은 음표에 자리를 점점 더 줌)
+// 리드시트 가사 크기 후보(MEI 단위, 큰 것부터) · 절 사이 줄 높이 배율 (Verovio 기본 1)
+const LEAD_LYRICS = [6, 5.5, 5];
+const LEAD_VERSE_GAP = 1.25;
 const SPREADS = [0.6, 0.5, 0.4, 0.3, 0.2]; // Verovio MEI 단위 = 오선 한 칸의 절반
 function pickLyricTop(draw, width) {
   let best = null;
@@ -409,12 +412,16 @@ async function layoutSong(song, shift, view) {
     //   글자 mm = pt × 0.3528 × (칸/1.764) → ÷ (칸/2) = pt × 0.4
     const filePt = +(xml.match(/<lyric-font[^>]*font-size="([\d.]+)"/)?.[1] ?? 0);
     const fileLyricSize = filePt ? Math.round(filePt * 0.4 * 10) / 10 : 5;
+    // 단선율 리드시트(CCM 등 보표 1개): 절이 여러 줄 쌓이므로 가사를 조금 크게, 절 사이(위아래)를 띄워 읽기 쉽게 한다.
+    // 원래 배치(줄·페이지)에 안 들어가면 아래에서 한 단계씩 작게 (LEAD_LYRICS)
+    const lead = staves === 1;
     const render = ({ breaks, adjustPageHeight = false, spacingLinear = 0.25, spacingNonLinear = 0.6, spacingStaff = 6,
-      spacingSystem = 8, lyricSize = multi ? fileLyricSize : 5, lyricTopMinMargin = LYRIC_TOPS[0], layout = page.options,
+      spacingSystem = 8, lyricSize = multi ? fileLyricSize : lead ? LEAD_LYRICS[0] : 5,
+      lyricHeightFactor = lead ? LEAD_VERSE_GAP : 1, lyricTopMinMargin = LYRIC_TOPS[0], layout = page.options,
       justify = multi, groupSpacing = null }) => {
       tk.setOptions({
         ...layout,
-        scale: 40, lyricSize, lyricTopMinMargin, spacingLinear, spacingNonLinear, spacingStaff, spacingSystem,
+        scale: 40, lyricSize, lyricHeightFactor, lyricTopMinMargin, spacingLinear, spacingNonLinear, spacingStaff, spacingSystem,
         minLastJustification: 0.3, // MuseScore 기본값: 마지막 줄이 30% 이상 차면 끝까지 늘림
         // 줄(시스템) 사이는 일정한 간격으로 두고, 페이지 아래를 채우려고 벌리지 않는다 (벌리면 줄 사이가 너무 멀어 보임)
         justifyVertically: justify, justificationMaxVertical: 1, // 남는 공간이 많아도(기본 30%까지만) 페이지 끝까지 채움
@@ -514,34 +521,46 @@ async function layoutSong(song, shift, view) {
       // Verovio 간격이 MuseScore보다 조금 넓어 한 줄에 안 들어가거나(줄이 더 나뉨) 페이지 아래로 넘치면 간격을 좁혀 다시 배치
       // 가로(음표 간격) → 세로(줄 사이·오선 사이) → 마지막으로 가사 크기 순으로 조금씩 좁힌다.
       // 가사 위 여백은 먼저 곡마다 고르고(pickLyricTop) 줄이지 않는다 — 좁히면 낮은 음(덧줄) 밑 가사가 음표에 붙어 읽기 어렵다
-      const lyricTopMinMargin = pickLyricTop((lt) => render({ breaks: "encoded", lyricTopMinMargin: lt }), viewWidth()).lt;
+      // 가사 크기·절 간격 후보: 큰 것부터 그려 보고, 원래 줄·페이지 배치에 들어가면서 옆 가사와 붙는 곳이 없는 첫 후보를 쓴다.
+      // 어느 후보도 안 되면 원래 크기(5, 절 간격 기본)로 그린다
+      const lyricSets = lead
+        ? [...LEAD_LYRICS.map((lyricSize) => ({ lyricSize })), { lyricSize: 5, lyricHeightFactor: 1 }]
+        : [{}];
       const tight = { spacingSystem: 4, spacingStaff: 4 };
       const tighter = { spacingSystem: 2, spacingStaff: 2 };
-      const tries = [{}, { spacingLinear: 0.2 }, { spacingSystem: 5 }, tight, { ...tight, spacingLinear: 0.2 },
-        { ...tighter, spacingLinear: 0.2 }, { ...tighter, spacingLinear: 0.15 }, { ...tighter, spacingLinear: 0.15, lyricSize: 4.5 }];
-      const fitsEncoded = (t) => {
-        const s = render({ ...t, lyricTopMinMargin, breaks: "encoded", adjustPageHeight: true });
-        return countSystems(s) === wantSystems && fits(s) ? s : null;
-      };
       const width = viewWidth();
-      let ok = tries.find(fitsEncoded), overlap = Infinity;
-      if (ok) {
-        // 가로: 줄마다 마디 수가 정해져 있고 줄은 폭 끝까지 늘어나므로 전체 간격을 넓혀도 소용없다.
-        // 대신 줄 안 간격 배분(spacingNonLinear: 작을수록 짧은 음표에도 자리를 더 줌)을 바꿔 가며,
-        // 화면에서 실제로 가사가 옆 가사와 붙지 않는 배치를 고른다
-        let best = null;
-        for (const spacingNonLinear of SPREADS) {
-          const t = { ...ok, spacingNonLinear };
-          const s = fitsEncoded(t);
-          if (!s) continue;
-          const n = measureLyrics(s, width).overlap;
-          if (!best || n < best.n) best = { t, n };
-          if (n === 0) break;
+      let ok = null, overlap = Infinity, lyricTopMinMargin, lyrics = lyricSets.at(-1);
+      for (const [li, ly] of lyricSets.entries()) {
+        const last = li === lyricSets.length - 1;
+        const lt = pickLyricTop((lt) => render({ ...ly, breaks: "encoded", lyricTopMinMargin: lt }), width).lt;
+        const tries = [{}, { spacingLinear: 0.2 }, { spacingSystem: 5 }, tight, { ...tight, spacingLinear: 0.2 },
+          { ...tighter, spacingLinear: 0.2 }, { ...tighter, spacingLinear: 0.15 },
+          ...(last ? [{ ...tighter, spacingLinear: 0.15, lyricSize: 4.5 }] : [])].map((t) => ({ ...ly, ...t }));
+        const fitsEncoded = (t) => {
+          const s = render({ ...t, lyricTopMinMargin: lt, breaks: "encoded", adjustPageHeight: true });
+          return countSystems(s) === wantSystems && fits(s) ? s : null;
+        };
+        let found = tries.find(fitsEncoded), n = Infinity;
+        if (found) {
+          // 가로: 줄마다 마디 수가 정해져 있고 줄은 폭 끝까지 늘어나므로 전체 간격을 넓혀도 소용없다.
+          // 대신 줄 안 간격 배분(spacingNonLinear: 작을수록 짧은 음표에도 자리를 더 줌)을 바꿔 가며,
+          // 화면에서 실제로 가사가 옆 가사와 붙지 않는 배치를 고른다
+          let best = null;
+          for (const spacingNonLinear of SPREADS) {
+            const t = { ...found, spacingNonLinear };
+            const s = fitsEncoded(t);
+            if (!s) continue;
+            const m = measureLyrics(s, width);
+            if (!best || m.overlap < best.n) best = { t, n: m.overlap };
+            if (m.overlap === 0) break;
+          }
+          if (best) ({ t: found, n } = best);
         }
-        if (best) ({ t: ok, n: overlap } = best);
+        if (found && (n === 0 || last)) { ok = found; overlap = n; lyricTopMinMargin = lt; lyrics = ly; break; }
+        if (last) lyricTopMinMargin = lt;
       }
       // 끝내 안 맞으면 줄 나눔만 지키고 페이지는 자동으로 나눈다
-      svgs = ok ? render({ ...ok, lyricTopMinMargin, breaks: "encoded" }) : render({ ...tries.at(-1), lyricTopMinMargin, breaks: "line" });
+      svgs = ok ? render({ ...ok, lyricTopMinMargin, breaks: "encoded" }) : render({ ...lyrics, ...tighter, spacingLinear: 0.15, lyricSize: 4.5, lyricTopMinMargin, breaks: "line" });
       if (overlap > 0) {
         // 16분음표가 빽빽한 마디가 한 줄에 몰려 있으면 MuseScore 줄 나눔으로는 가사 자리가 모자란다.
         // 그 곡만 Verovio가 줄을 다시 나누게 해서(음표 간격을 넓혀 가며) 가사 겹침이 줄어들면 그 배치를 쓴다.
@@ -549,7 +568,7 @@ async function layoutSong(song, shift, view) {
         const pages = svgs.length;
         let n0 = ok ? overlap : measureLyrics(svgs, width).overlap;
         for (const spacingLinear of [0.25, 0.3, 0.35, 0.4]) {
-          const s = render({ lyricTopMinMargin, breaks: "auto", spacingLinear });
+          const s = render({ ...lyrics, lyricTopMinMargin, breaks: "auto", spacingLinear });
           if (s.length > pages) break;
           const n = measureLyrics(s, width).overlap;
           if (n < n0) ({ s: svgs, n: n0 } = { s, n });
