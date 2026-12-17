@@ -1,7 +1,7 @@
 """빛나는 왕의 왕 (원제: 위대하신 주 / How great is our God, Chris Tomlin, 제이어스 J-US) — 원본 이미지 직접 전사.
 
 원본: originals/위대하신주.png (사용자 제공, Scored by J. SKY, blog.naver.com/jskyscore)
-F장조 4/4, ♩=79, 42마디: Intro(1~9, 1·2번 괄호 도돌이) · Verse(10~23, 1~2절) · Chorus(24~33, 𝄋, Fine) · Bridge(34~42, D.S. al Fine).
+원본 F장조 → 악보는 A장조로 옮겨 만듦(transpose). 4/4, ♩=79, 42마디: Intro(1~9, 1·2번 괄호 도돌이) · Verse(10~23, 1~2절) · Chorus(24~33, 𝄋, Fine) · Bridge(34~42, D.S. al Fine).
 원본처럼 줄 끝에서 나뉜 마디(9|10, 16|17, 23|24, 28|29, 37|38)는 따로 번호를 매긴 짧은 마디로 둠.
 괄호 음표(@): 3·5마디 끝 (C4), 12마디 끝 (C4)는 2절만 부름("시").
 """
@@ -14,6 +14,47 @@ from scorexml import build  # noqa: E402
 I2 = "G4 2 | A4 2 | C4 4 | G4 2 | A4 2 | C4 4"
 I3 = "G4 2 | A4 2 | C5 4 | G4 2 | A4 2 | C5 2 | C4 2 @"
 SH = {"short": True}
+
+# 원본은 F장조. 기본 조를 A장조로 두려고 빌드할 때 장3도 위로 옮긴다 (음 이름 2칸·반음 4개).
+LETTERS = "CDEFGAB"
+SEMI = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def _up(name, octave=None):
+    """음 이름(+옥타브)을 장3도 위로: Bb3 → D4, F → A, C# → E#"""
+    step, acc = name[0], name[1:]
+    alter = {"": 0, "b": -1, "#": 1, "n": 0}[acc]
+    i = LETTERS.index(step) + 2
+    new = LETTERS[i % 7]
+    target = SEMI[step] + alter + 4
+    diff = target - SEMI[new] - (12 if i >= 7 else 0)
+    new_acc = {-1: "b", 0: "", 1: "#"}[diff]
+    if octave is None:
+        return new + new_acc
+    return new + new_acc + str(octave + (1 if i >= 7 else 0))
+
+
+def up_pitch(p):
+    if p == "r":
+        return p
+    return "+".join(_up(q[:-1], int(q[-1])) for q in p.split("+"))
+
+
+def up_chord(c):
+    if c.startswith("(") and c.endswith(")"):
+        return "(" + up_chord(c[1:-1]) + ")"
+    main, _, bass = c.partition("/")
+    n = 2 if main[1:2] in ("b", "#") else 1
+    out = _up(main[:n]) + main[n:]
+    return out + ("/" + _up(bass) if bass else "")
+
+
+def transpose(measures):
+    out = []
+    for line, chords, *opt in measures:
+        toks = [" ".join([up_pitch(t.split()[0])] + t.split()[1:]) for t in line.split(" | ")]
+        out.append((" | ".join(toks), [(p, up_chord(c)) for p, c in chords], *opt))
+    return out
 
 M = [
     # Intro
@@ -69,5 +110,5 @@ M = [
 
 if __name__ == "__main__":
     out = Path(__file__).with_name("빛나는왕의왕.musicxml")
-    out.write_text(build("빛나는 왕의 왕", "", -1, M, breaks=[5, 10, 17, 24, 29, 34, 38], spatium=1.35), encoding="utf-8")
+    out.write_text(build("빛나는 왕의 왕", "", 3, transpose(M), breaks=[5, 10, 17, 24, 29, 34, 38], spatium=1.35), encoding="utf-8")
     print(out)
