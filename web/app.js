@@ -305,6 +305,12 @@ const fixChordKinds = (xml) =>
 const fixVerseLabels = (xml) =>
   xml.replace(/<text>(\s*\d+\.)\s*([^<]+)<\/text>/g, "<text>$1</text><elision> </elision><text>$2</text>");
 
+/** MuseScore는 𝄋·𝄌를 <segno/>·<coda/> 대신 SMuFL 글자(U+E047·U+E048) 한 글자짜리 <words>로 내보낸다.
+ *  Verovio는 그 글자를 일반 글꼴로 그려 빈 네모가 되므로 원래 기호 요소로 바꾼다 */
+const fixRepeatSigns = (xml) =>
+  xml.replace(/<direction-type>\s*<words[^>]*>\s*([\uE047\uE048])\s*<\/words>\s*<\/direction-type>/g,
+    (_, c) => `<direction-type>${c === "\uE047" ? "<segno/>" : "<coda/>"}</direction-type>`);
+
 // 데스크톱에서 A4 한 장이 보이는 폭(.page 최대 폭, style.css와 같게)
 const DESKTOP_PAGE_PX = 820;
 /** 지금 화면에서 악보 한 장이 차지하는 폭(px) */
@@ -435,7 +441,7 @@ async function layoutSong(song, shift, view) {
         transpose: transposeOpt(song, shift),
         svgViewBox: true,
       });
-      tk.loadData(fixChordKinds(fixVerseLabels(respellKeyChanges(xml, song, shift))));
+      tk.loadData(fixRepeatSigns(fixChordKinds(fixVerseLabels(respellKeyChanges(xml, song, shift)))));
       const svgs = [];
       // 페이지 폭이 좁으면 제목도 그만큼 작게 (작곡자 이름과 겹치지 않도록)
       const titleSize = TITLE_SIZE * Math.min(1, layout.pageWidth / page.options.pageWidth);
