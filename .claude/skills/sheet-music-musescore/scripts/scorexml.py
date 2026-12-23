@@ -38,7 +38,9 @@ KINDS = {"": "major", "m": "minor", "m7": "minor-seventh", "7": "dominant",
 TEXT_KINDS = {"add9": "other", "2": "other", "add2": "other", "(add2)": "other", "sus": "suspended-fourth", "M7": "major-seventh",
               "(sus4)": "suspended-fourth", "7sus4": "other", "7(sus4)": "other", "7(#11)": "other",
               "o7": "diminished-seventh", "m7(b5)": "half-diminished", "7(b9)": "other",
-              "(b9)": "other"}  # 표시 글자를 원본대로 강제
+              "(b9)": "other",
+              "M": "major", "M9": "major-ninth", "(#11)": "other", "(add9)": "other", "ad2": "other",
+              "(b5)": "other", "7(b5)": "other", "sus2": "other", "m(add2)": "other", "(9)": "other"}  # 표시 글자를 원본대로 강제
 
 
 def key_alters(fifths):
