@@ -66,11 +66,21 @@ const lofOf = (el, pre) => {
   return LOF_STEP[get("step")] + 7 * Math.round(+(get("alter") || 0));
 };
 
+// 글자(<words>)로 적힌 괄호 코드: "(D/F♯)", "(Asus4)", "(Gm7/B♭) (last time play)". "(Bridge)" 같은 말은 걸리지 않게 코드 품질 글자만 허용
+const WORD_CHORD = /\(([A-G])([♯♭#b]?)((?:maj|min|dim|aug|sus|add|m|M|°|ø|[♯♭#b]?\d+)*)(?:\/([A-G])([♯♭#b]?))?\)/g;
+/** 음이름을 5도권에서 d만큼 옮긴 이름. 흔한 이름(G♭~A♯) 밖이면 이명동음으로 */
+function shiftName(step, acc, d) {
+  let n = LOF_STEP[step] + (acc === "" ? 0 : /[♯#]/.test(acc) ? 7 : -7) + d;
+  if (n > 10) n -= 12; else if (n < -6) n += 12;
+  return "FCGDAEB"[(n + 8) % 7] + (n > 5 ? "♯" : n < -1 ? "♭" : "");
+}
+
 /**
  * 조옮김 전 MusicXML 보정 (shift≠0일 때만)
  * 1) 곡 중간 전조: 뒤 조표 구간을 조옮김 결과 조표가 가장 작아지는 이명동음 조로 바꿔 적는다.
  * 2) 코드명: 조옮김 결과가 F♭·C♭·E♯·B♯·겹올림/겹내림(5도권 G♭~A♯ 밖)이 되면 같은 소리의 흔한 이름으로
  *    (예: B장조 원본 F°7을 반음 내리면 F♭°7 → E°7). 원래 조에서는 원본 표기를 그대로 둔다.
+ * 3) 글자로 적힌 괄호 코드: Verovio가 옮기지 않으므로 조옮김 결과 이름으로 직접 바꿔 적는다.
  */
 function respellKeyChanges(xml, song, shift) {
   if (!shift) return xml;
@@ -80,7 +90,7 @@ function respellKeyChanges(xml, song, shift) {
   const doc = new DOMParser().parseFromString(xml, "application/xml");
   if (doc.getElementsByTagName("parsererror").length) return xml;
   let k = 0, changed = false;
-  for (const el of doc.querySelectorAll("key, pitch, root, bass")) { // 문서 순서, 고정 목록
+  for (const el of doc.querySelectorAll("key, pitch, root, bass, words")) { // 문서 순서, 고정 목록
     const tag = el.tagName;
     if (tag === "key") {
       const fEl = [...el.children].find((c) => c.tagName === "fifths");
@@ -92,6 +102,10 @@ function respellKeyChanges(xml, song, shift) {
       if (k) { fEl.textContent = String(best); changed = true; }
     } else if (tag === "pitch") {
       if (k) respellPitch(el, "", k);
+    } else if (tag === "words") {
+      const text = el.textContent.replace(WORD_CHORD, (_, s, a, q, bs, ba) =>
+        `(${shiftName(s, a, 12 * k + d)}${q}${bs ? "/" + shiftName(bs, ba, 12 * k + d) : ""})`);
+      if (text !== el.textContent) { el.textContent = text; changed = true; }
     } else {
       const pre = tag + "-";
       if (k) respellPitch(el, pre, k);
