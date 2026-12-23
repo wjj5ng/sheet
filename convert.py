@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from server import CATEGORIES, MSCORE, ROOT, cache_path, convert, is_fresh
+from server import CATEGORIES, MSCORE, ROOT, cache_path, convert, is_fresh, normalize_cache
 
 BATCH = 40
 
@@ -44,6 +44,8 @@ def main() -> int:
         print("[오류] MuseScore 4를 찾지 못했습니다 (MSCORE=/경로/mscore 로 지정 가능)", file=sys.stderr)
         return 1
 
+    if n := normalize_cache():
+        print(f"[캐시] NFD 이름 {n}개를 NFC로 바꿈")
     srcs = collect(args.targets)
     todo = srcs if args.force else [p for p in srcs if not is_fresh(p)]
     if not todo:

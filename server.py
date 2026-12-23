@@ -59,7 +59,39 @@ _convert_lock = threading.Lock()
 
 
 def cache_path(src: Path) -> Path:
-    return CACHE / src.relative_to(ROOT).with_suffix(".musicxml")
+    # 캐시 이름은 항상 NFC. MuseScore(macOS)가 한글 이름을 NFD로 쓰는 일이 있어, 원본 이름 형태를 따르면
+    # 정규화를 구분하는 리눅스 서버에서 캐시를 못 찾고 (MuseScore 없이) 다시 변환하려다 실패한다.
+    rel = unicodedata.normalize("NFC", src.relative_to(ROOT).as_posix())
+    return CACHE / Path(rel).with_suffix(".musicxml")
+
+
+def nfc_rename(p: Path) -> Path:
+    """p를 NFC 이름으로 바꾼다. macOS(APFS)는 NFC·NFD를 같은 이름으로 보므로 임시 이름을 거친다."""
+    target = p.with_name(unicodedata.normalize("NFC", p.name))
+    if p.name == target.name:
+        return p
+    tmp = p.with_name(f".nfc-{os.getpid()}-{threading.get_ident()}")
+    os.rename(p, tmp)
+    if target.is_dir() and tmp.is_dir():  # 리눅스에서 NFC 폴더가 이미 따로 있으면 내용을 합친다
+        for c in tmp.iterdir():
+            os.replace(c, target / c.name)
+        tmp.rmdir()
+    else:
+        os.replace(tmp, target)
+    return target
+
+
+def normalize_cache() -> int:
+    """.cache/ 안의 NFD 이름을 NFC로 바꾼다 (이전 변환본 정리). 바꾼 개수를 돌려준다."""
+    if not CACHE.is_dir():
+        return 0
+    n = 0
+    for root, dirs, files in os.walk(CACHE, topdown=False):
+        for name in files + dirs:
+            if unicodedata.normalize("NFC", name) != name:
+                nfc_rename(Path(root, name))
+                n += 1
+    return n
 
 
 def is_fresh(src: Path) -> bool:
@@ -81,6 +113,11 @@ def convert(srcs: list[Path]) -> None:
         subprocess.run([MSCORE, "-j", f.name], capture_output=True, timeout=60 + 5 * len(srcs))
     finally:
         os.unlink(f.name)
+    for s in srcs:  # MuseScore가 NFD로 만든 이름을 NFC로
+        out = cache_path(s)
+        for p in (out.parent.iterdir() if out.parent.is_dir() else []):
+            if p.name != out.name and unicodedata.normalize("NFC", p.name) == out.name:
+                nfc_rename(p)
 
 
 def musicxml_for(src: Path) -> Path:
@@ -357,6 +394,8 @@ def main():
     args = ap.parse_args()
     if not MSCORE:
         print("[경고] MuseScore 4를 찾지 못했습니다. .cache/에 미리 변환돼 있지 않은 .mscz 악보는 열리지 않습니다.")
+    if n := normalize_cache():
+        print(f"[캐시] NFD 이름 {n}개를 NFC로 바꿈", flush=True)
     threading.Thread(target=prebuild, daemon=True).start()
     print(f"악보 서버: http://localhost:{args.port}")
     ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
